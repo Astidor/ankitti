@@ -147,6 +147,9 @@ async function ensureSchema(db: any) {
       CREATE INDEX IF NOT EXISTS idx_decks_user ON decks(user_id);
       CREATE INDEX IF NOT EXISTS idx_cards_user_deck ON cards(user_id, deck_id);
       CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due);
+      CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
+      CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
     `);
     schemaInitialized = true;
   } catch (err) {
