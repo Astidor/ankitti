@@ -1,11 +1,19 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ArrowLeft, Edit3, Info, RotateCcw, Zap } from 'lucide-react';
+import { ArrowLeft, Edit3, Info, RotateCcw, Star, Zap } from 'lucide-react';
 import { Card, Deck } from '../../types/anki';
 import { answerCard, getIntervalPreviews } from '../../services/scheduler';
 import { sounds } from '../../services/audio';
 import { Ears, FaceG, KittyShape } from '../landing/kitty';
 import { ImageLightboxModal } from '../common/ImageLightboxModal';
 import { RichCardContent } from '../common/RichCardContent';
+import {
+  TRUSTPILOT_URL,
+  markAsked,
+  neverAskAgain,
+  recordFinishedSession,
+  requestNativeReview,
+  shouldAskForReview,
+} from '../../services/reviewPrompt';
 
 export type StudyFilterMode = 'due' | 'all' | 'flagged' | 'highYield';
 
@@ -159,8 +167,23 @@ export const StudySession: React.FC<StudySessionProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isFlipped, isCompleted, handleFlip, handleRating, currentCard, onEditCard, onBack]);
 
+  // A finished session with real reviews is the moment to (rarely) ask for a review.
+  const [askReview, setAskReview] = useState(false);
+  const sessionCounted = useRef(false);
+  useEffect(() => {
+    if (!(isCompleted && studiedCount > 0) || sessionCounted.current) return;
+    sessionCounted.current = true;
+    recordFinishedSession();
+    if (!shouldAskForReview()) return;
+    markAsked();
+    // In the Android app, Google Play shows its own review sheet (and decides whether to).
+    if (!requestNativeReview()) setAskReview(true);
+  }, [isCompleted, studiedCount]);
+
   const restart = (mode: StudyFilterMode) => {
     sounds.playClick();
+    sessionCounted.current = false;
+    setAskReview(false);
     setStudiedCount(0);
     setSessionStartTime(Date.now());
     setFilterMode(mode);
@@ -190,6 +213,36 @@ export const StudySession: React.FC<StudySessionProps> = ({
             <div>
               <b>{minutes}</b>
               <span>{minutes === 1 ? 'minute' : 'minutes'}</span>
+            </div>
+          </div>
+        )}
+
+        {askReview && (
+          <div className="st-review-ask" role="note">
+            <p>
+              <Star size={18} aria-hidden="true" /> <strong>Would you leave a short review?</strong> It takes a minute and
+              helps other learners find Ankitti.
+            </p>
+            <div className="st-review-ask-actions">
+              <a
+                className="st-btn st-btn-secondary st-btn-sm"
+                href={TRUSTPILOT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setAskReview(false)}
+              >
+                Review on Trustpilot
+              </a>
+              <button className="st-ghost" onClick={() => setAskReview(false)}>Not now</button>
+              <button
+                className="st-ghost"
+                onClick={() => {
+                  neverAskAgain();
+                  setAskReview(false);
+                }}
+              >
+                Don’t ask again
+              </button>
             </div>
           </div>
         )}

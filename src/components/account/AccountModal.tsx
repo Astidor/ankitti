@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Download, LogOut, Moon, Smartphone, Sun, Trash2, UserX, Volume2, VolumeX } from 'lucide-react';
+import { Check, Download, LogOut, Moon, Smartphone, Star, Sun, Trash2, UserX, Volume2, VolumeX } from 'lucide-react';
 import { setThemePreference, useTheme } from '../../services/themePreference';
 import { saveFile } from '../../services/nativeApp';
+import { isAndroidApp, reviewLink } from '../../services/reviewPrompt';
 import { UserAccount } from '../../types/anki';
 import { storage } from '../../services/storage';
 import { api } from '../../services/api';
@@ -234,6 +235,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             </span>
           </button>
         )}
+        <a className="st-option" href={reviewLink()} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+          <Star size={20} />
+          <span style={{ flex: 1 }}>
+            <span className="st-option-title">{isAndroidApp() ? 'Rate Ankitti on Google Play' : 'Review Ankitti on Trustpilot'}</span>
+            <span className="st-option-sub">A short review helps other learners find Ankitti</span>
+          </span>
+        </a>
         {/* Lets Enter in a field save the form */}
         <button type="submit" hidden />
       </form>

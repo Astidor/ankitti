@@ -798,3 +798,9 @@ textarea.st-text { min-height: 96px; resize: vertical; line-height: 1.5; }
   box-shadow: 0 12px 32px var(--c-shadow);
   animation: st-pop 180ms ease;
 }
+
+/* Review request on the session-complete screen */
+.st-review-ask { margin: 0 0 24px; padding: 16px 18px; border-radius: 20px; background: var(--st-butter); border: 2px solid var(--st-ink); text-align: left; }
+.st-review-ask p { margin: 0; font-weight: 600; line-height: 1.5; }
+.st-review-ask p svg { display: inline; vertical-align: -3px; }
+.st-review-ask-actions { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }

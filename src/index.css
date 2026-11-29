@@ -109,7 +109,7 @@
 }
 
 /* Inside a pastel sticker, text, outlines and nested buttons use the light-mode colours. */
-[data-theme='dark'] .pastel-scope, [data-theme='dark'] .st-deck, [data-theme='dark'] .st-today,
+[data-theme='dark'] .pastel-scope, [data-theme='dark'] .st-review-ask, [data-theme='dark'] .st-deck, [data-theme='dark'] .st-today,
 [data-theme='dark'] .st-guest, [data-theme='dark'] .st-choice, [data-theme='dark'] .st-rate,
 [data-theme='dark'] .st-tag, [data-theme='dark'] .st-pop-icon, [data-theme='dark'] .st-dialog-head,
 [data-theme='dark'] .st-alert-ok, [data-theme='dark'] .st-alert-info, [data-theme='dark'] .st-alert-warn,
