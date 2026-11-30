@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Upload } from 'lucide-react';
 import { Deck } from '../../types/anki';
 import { parseAnkiFile, ImportResult } from '../../services/ankiImporter';
+import { attachImportMedia, countImportMedia } from '../../services/importMedia';
+import { api } from '../../services/api';
 import { sounds } from '../../services/audio';
 import { Dialog, Field } from '../studio/Dialog';
 
@@ -21,6 +23,8 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState('');
+  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // A fresh start every time the dialog opens.
@@ -30,6 +34,8 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
     setError(null);
     setIsLoading(false);
     setTarget('new');
+    setUploading(null);
+    setNotice(null);
   }, [isOpen]);
 
   const processFile = async (file: File) => {
@@ -55,12 +61,42 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
     }
   };
 
-  const confirm = () => {
+  const confirm = async () => {
     if (!result) return;
-    onImportComplete(result, target === 'new' ? undefined : target);
+    const targetDeckId = target === 'new' ? undefined : target;
+    const token = api.getToken();
+    let finalResult = result;
+    let message: string | null = null;
+    if (result.summary.fileType === 'apkg') {
+      setUploading({ done: 0, total: countImportMedia(result) });
+      try {
+        const outcome = await attachImportMedia(result, {
+          token,
+          targetDeckId,
+          onProgress: (done, total) => setUploading({ done, total }),
+        });
+        finalResult = outcome.result;
+        if (token && outcome.quotaReached) {
+          message = `Your cards are in, with ${plural(outcome.uploaded, 'picture or sound', 'pictures and sounds')}. You've reached the 500 MB media limit, so the rest were left out.`;
+        } else if (token && outcome.skipped > 0) {
+          message = `Your cards are in. ${plural(outcome.skipped, 'picture or sound', 'pictures and sounds')} couldn't be brought along (missing from the file, too large, or a format Ankitti can't play).`;
+        }
+      } finally {
+        setUploading(null);
+      }
+    }
+    onImportComplete(finalResult, targetDeckId);
     sounds.playRating(4);
-    onClose();
+    if (message) {
+      setResult(null);
+      setNotice(message);
+    } else {
+      onClose();
+    }
   };
+
+  const mediaCount = result ? countImportMedia(result) : 0;
+  const signedIn = Boolean(api.getToken());
 
   const targetName = target === 'new' ? null : decks.find((d) => d.id === target)?.name;
   const sample = result?.cards[0];
@@ -69,22 +105,26 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
     <Dialog
       open={isOpen}
       onClose={onClose}
-      busy={isLoading}
+      busy={isLoading || Boolean(uploading)}
       tint="var(--c-sky)"
       title="Import cards"
       description="Bring in a deck from Anki or a spreadsheet. The file is opened on your device; nothing is uploaded to read it."
       footer={
-        result ? (
+        notice ? (
+          <button className="st-btn st-btn-primary" onClick={onClose}>Done</button>
+        ) : result ? (
           <>
-            <button className="st-btn st-btn-secondary" onClick={() => setResult(null)}>Choose another file</button>
-            <button className="st-btn st-btn-primary" onClick={confirm}>Import {plural(result.summary.cardCount, 'card')}</button>
+            <button className="st-btn st-btn-secondary" onClick={() => setResult(null)} disabled={Boolean(uploading)}>Choose another file</button>
+            <button className="st-btn st-btn-primary" onClick={confirm} disabled={Boolean(uploading)}>
+              {uploading ? 'Importing…' : `Import ${plural(result.summary.cardCount, 'card')}`}
+            </button>
           </>
         ) : (
           <button className="st-btn st-btn-secondary" onClick={onClose} disabled={isLoading}>Cancel</button>
         )
       }
     >
-      {!result && (
+      {!result && !notice && (
         <Field label="Where should the cards go?" htmlFor="import-target">
           <select id="import-target" className="st-text" value={target} onChange={(e) => setTarget(e.target.value)} disabled={isLoading}>
             <option value="new">Into a new deck, named after the file</option>
@@ -95,7 +135,7 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
         </Field>
       )}
 
-      {!result && !isLoading && (
+      {!result && !notice && !isLoading && (
         <button
           type="button"
           className="st-drop"
@@ -130,6 +170,21 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
         </div>
       )}
 
+      {notice && (
+        <div className="st-alert st-alert-ok" role="status">
+          <CheckCircle2 size={20} />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {uploading && (
+        <div className="st-drop" style={{ cursor: 'default' }} role="status">
+          <span className="st-spinner" />
+          <strong>Bringing in pictures and sounds… {uploading.total > 0 ? `${uploading.done.toLocaleString()} of ${uploading.total.toLocaleString()}` : ''}</strong>
+          <span>Keep this window open until it finishes.</span>
+        </div>
+      )}
+
       {error && (
         <div className="st-alert st-alert-error" role="alert">
           <AlertCircle size={18} />
@@ -146,6 +201,9 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
               {targetName
                 ? `They’ll be added to “${targetName}”.`
                 : `They’ll go into ${result.decks.length > 1 ? `${result.decks.length} new decks` : `a new deck called “${result.decks[0]?.name || 'Imported deck'}”`}.`}
+              {mediaCount > 0 && (signedIn
+                ? ` ${plural(mediaCount, 'picture or sound', 'pictures and sounds')} will come along too.`
+                : ` It also has ${plural(mediaCount, 'picture or sound', 'pictures and sounds')}: sign in to keep them, otherwise they’re left out.`)}
             </span>
           </div>
           {sample && (
@@ -158,7 +216,7 @@ export const AnkiImportModal: React.FC<AnkiImportModalProps> = ({ isOpen, decks,
         </>
       )}
 
-      {!result && !isLoading && (
+      {!result && !notice && !isLoading && (
         <details>
           <summary style={{ cursor: 'pointer', fontWeight: 800 }}>How do I get an .apkg file from Anki?</summary>
           <ol className="st-steps" style={{ marginTop: 10 }}>

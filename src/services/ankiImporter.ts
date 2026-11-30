@@ -4,9 +4,15 @@ import * as fzstd from 'fzstd';
 import { Card, Deck, CardType } from '../types/anki';
 import { DEFAULT_DECK_SETTINGS } from './scheduler';
 
+export interface ImportMedia {
+  // File name exactly as the cards reference it (<img src="…">, [sound:…]) -> reads its bytes from the package.
+  files: Map<string, () => Promise<Uint8Array>>;
+}
+
 export interface ImportResult {
   decks: Deck[];
   cards: Card[];
+  media?: ImportMedia;
   summary: {
     deckCount: number;
     cardCount: number;
@@ -152,8 +158,10 @@ export function frontFieldFromTemplate(qfmt: string, fieldNames: string[]): numb
   return undefined;
 }
 
-// Read the first string field (protobuf field 1 = q_format) from a modern Anki template config blob.
-function readProtoString1(buf: Uint8Array): string | undefined {
+// Minimal protobuf reader: the top-level fields of a message, in order.
+type ProtoField = { no: number; varint?: number; bytes?: Uint8Array };
+function readProtoFields(buf: Uint8Array): ProtoField[] {
+  const out: ProtoField[] = [];
   let i = 0;
   const varint = () => {
     let result = 0, shift = 0, b = 0;
@@ -167,18 +175,85 @@ function readProtoString1(buf: Uint8Array): string | undefined {
   };
   while (i < buf.length) {
     const key = varint();
-    const fieldNo = Math.floor(key / 8);
+    const no = Math.floor(key / 8);
     const wireType = key & 7;
     if (wireType === 2) {
       const len = varint();
-      if (fieldNo === 1) return new TextDecoder().decode(buf.subarray(i, i + len));
+      out.push({ no, bytes: buf.subarray(i, i + len) });
       i += len;
-    } else if (wireType === 0) varint();
+    } else if (wireType === 0) out.push({ no, varint: varint() });
     else if (wireType === 1) i += 8;
     else if (wireType === 5) i += 4;
-    else return undefined;
+    else break;
   }
-  return undefined;
+  return out;
+}
+
+// Read the first string field (protobuf field 1 = q_format) from a modern Anki template config blob.
+function readProtoString1(buf: Uint8Array): string | undefined {
+  try {
+    const f = readProtoFields(buf).find((x) => x.no === 1 && x.bytes);
+    return f?.bytes ? new TextDecoder().decode(f.bytes) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const isZstd = (b: Uint8Array) => b.length >= 4 && b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd;
+
+// Map "name the cards use" -> "file name inside the .apkg zip".
+// Older packages: `media` is JSON {"0": "pear.jpg", ...}. Anki 2.1.50+ packages: `media` is a zstd-compressed
+// protobuf MediaEntries { repeated MediaEntry entries = 1 } with MediaEntry { string name = 1; ...;
+// optional uint32 legacy_zip_filename = 255 }, and each file is the entry's index, itself zstd-compressed.
+async function readApkgMediaIndex(zip: JSZip): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const entry = zip.file('media');
+  if (!entry) return map;
+  const raw = await entry.async('uint8array');
+  if (isZstd(raw)) {
+    const entries = readProtoFields(fzstd.decompress(raw)).filter((f) => f.no === 1 && f.bytes);
+    entries.forEach((e, index) => {
+      const fields = readProtoFields(e.bytes!);
+      const nameField = fields.find((f) => f.no === 1 && f.bytes);
+      const legacy = fields.find((f) => f.no === 255 && f.varint !== undefined);
+      if (nameField?.bytes) map.set(new TextDecoder().decode(nameField.bytes), String(legacy?.varint ?? index));
+    });
+  } else {
+    try {
+      const json = JSON.parse(new TextDecoder().decode(raw)) as Record<string, string>;
+      for (const [zipName, name] of Object.entries(json)) if (typeof name === 'string') map.set(name, zipName);
+    } catch {
+      // Unreadable media index: import the cards without media
+    }
+  }
+  return map;
+}
+
+// File names referenced by card text: <img src="…"> and [sound:…]. Remote and inline images are left alone.
+export function collectMediaRefs(text: string): string[] {
+  const refs: string[] = [];
+  for (const m of text.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    const src = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+    if (src && !/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(src)) refs.push(src);
+  }
+  for (const m of text.matchAll(/\[sound:([^\]]+)\]/g)) refs.push(m[1].trim());
+  return refs;
+}
+
+// Replace media references with uploaded URLs; drop the ones that could not be uploaded (they would only
+// show as a broken picture or as raw "[sound:…]" text).
+export function rewriteMediaRefs(text: string, urls: Map<string, string>): string {
+  return text
+    .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/gi, (tag, a, b, c) => {
+      const src = String(a ?? b ?? c ?? '').trim();
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(src)) return tag;
+      const url = urls.get(src);
+      return url ? `<img src="${url}" alt="" loading="lazy">` : '';
+    })
+    .replace(/\[sound:([^\]]+)\]/g, (_m, name) => {
+      const url = urls.get(String(name).trim());
+      return url ? `<audio controls preload="none" src="${url}"></audio>` : '';
+    });
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -425,9 +500,31 @@ async function parseApkgFile(file: File, targetDeckId?: string): Promise<ImportR
 
   db.close();
 
+  // Media the cards actually use (a package can carry far more than its cards reference).
+  let media: ImportMedia | undefined;
+  const referenced = new Set<string>();
+  for (const c of cards) for (const ref of [...collectMediaRefs(c.front), ...collectMediaRefs(c.back)]) referenced.add(ref);
+  if (referenced.size > 0) {
+    const index = await readApkgMediaIndex(zipContent);
+    const files = new Map<string, () => Promise<Uint8Array>>();
+    for (const name of referenced) {
+      let decoded = name;
+      try { decoded = decodeURIComponent(name); } catch { /* keep as is */ }
+      const zipName = index.get(name) ?? index.get(decoded);
+      const entry = zipName !== undefined ? zipContent.file(zipName) : null;
+      if (!entry) continue;
+      files.set(name, async () => {
+        const bytes = await entry.async('uint8array');
+        return isZstd(bytes) ? fzstd.decompress(bytes) : bytes;
+      });
+    }
+    if (files.size > 0) media = { files };
+  }
+
   return {
     decks: importedDecks,
     cards,
+    media,
     summary: {
       deckCount: importedDecks.length,
       cardCount: cards.length,

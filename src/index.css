@@ -468,6 +468,23 @@
 }
 
 /* Rich Card Markdown Formatting */
+/* Images and sounds brought in from Anki decks */
+.card-rich-content img {
+  display: block;
+  max-width: 100%;
+  max-height: 50vh;
+  height: auto;
+  margin: 0.5rem auto;
+  border-radius: 12px;
+}
+
+.card-rich-content audio {
+  display: block;
+  width: min(100%, 320px);
+  height: 40px;
+  margin: 0.5rem auto;
+}
+
 .card-rich-content strong,
 .card-rich-content b {
   color: var(--c-ink);

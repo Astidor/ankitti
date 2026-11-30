@@ -110,3 +110,21 @@ CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_drafts_user ON drafts(user_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
+
+-- Images/audio from imported Anki decks. Files live in the R2 bucket "ankitti-media" at m/<key>;
+-- rows tie each file to its owner and deck so deleting a deck or account deletes its files.
+CREATE TABLE IF NOT EXISTS media (
+  key TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  deck_id TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  content_type TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_user_deck ON media(user_id, deck_id);
+
+-- Running total per user, so the 500 MB quota check reads one row.
+CREATE TABLE IF NOT EXISTS media_usage (
+  user_id TEXT PRIMARY KEY,
+  bytes INTEGER NOT NULL DEFAULT 0
+);

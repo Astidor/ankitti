@@ -158,7 +158,11 @@ export const RichCardContent: React.FC<RichCardContentProps> = ({
   }
 
   return (
-    <div className={`card-rich-content leading-relaxed whitespace-pre-wrap select-text ${className}`}>
+    <div
+      className={`card-rich-content leading-relaxed whitespace-pre-wrap select-text ${className}`}
+      // Playing an imported sound must not also flip or advance the card.
+      onClick={(e) => { if ((e.target as HTMLElement).closest?.('audio')) e.stopPropagation(); }}
+    >
       {parts}
     </div>
   );

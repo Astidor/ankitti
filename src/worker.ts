@@ -182,7 +182,135 @@ const SCHEMA_SQL = `
       CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
       CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
+      CREATE TABLE IF NOT EXISTS media (
+        key TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        deck_id TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        content_type TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_media_user_deck ON media(user_id, deck_id);
+      CREATE TABLE IF NOT EXISTS media_usage (
+        user_id TEXT PRIMARY KEY,
+        bytes INTEGER NOT NULL DEFAULT 0
+      );
 `;
+
+// ==========================================
+// Imported deck media (images/audio) in the R2 bucket bound as MEDIA
+// ==========================================
+// Objects live at m/<32 hex>.<ext> and are served at /api/media/f/<32 hex>.<ext>; the media table records the owner.
+// <img>/<audio> cannot send the Bearer token, so the random 128-bit name is what keeps a file private.
+// (No user id in the URL: card text goes through a markdown pass that turns _x_ into italics.)
+const MEDIA_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg',
+  wav: 'audio/wav', flac: 'audio/flac', webm: 'audio/webm',
+}; // no SVG: it can carry scripts
+const MEDIA_MAX_FILE_BYTES = 15 * 1024 * 1024;
+const MEDIA_MAX_REQUEST_BYTES = 24 * 1024 * 1024;
+const MEDIA_MAX_FILES_PER_REQUEST = 60;
+const MEDIA_QUOTA_BYTES = 500 * 1024 * 1024;
+
+async function serveMedia(request: Request, env: Env, file: string): Promise<Response> {
+  const object = await env.MEDIA.get(`m/${file}`, { range: request.headers, onlyIf: request.headers });
+  if (!object) return new Response('Not found', { status: 404 });
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set('ETag', object.httpEtag);
+  headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  headers.set('Accept-Ranges', 'bytes');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  if (!('body' in object) || !object.body) return new Response(null, { status: 304, headers });
+  const range = object.range as { offset?: number; length?: number; suffix?: number } | undefined;
+  if (range && request.headers.has('Range')) {
+    const offset = range.suffix !== undefined ? object.size - range.suffix : range.offset ?? 0;
+    const length = range.suffix !== undefined ? range.suffix : range.length ?? object.size - offset;
+    headers.set('Content-Range', `bytes ${offset}-${offset + length - 1}/${object.size}`);
+    headers.set('Content-Length', String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set('Content-Length', String(object.size));
+  return new Response(object.body, { headers });
+}
+
+// Body: [uint32 LE header length][header JSON {deckId, files:[{name, ext, size}]}][file bytes, back to back]
+async function uploadMedia(request: Request, env: Env, userId: string): Promise<Response> {
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (declared > MEDIA_MAX_REQUEST_BYTES) return jsonResponse({ error: 'Upload too large' }, 413);
+  const buf = new Uint8Array(await request.arrayBuffer());
+  if (buf.byteLength > MEDIA_MAX_REQUEST_BYTES || buf.byteLength < 4) return jsonResponse({ error: 'Bad upload' }, 400);
+  const headerLen = new DataView(buf.buffer, buf.byteOffset, 4).getUint32(0, true);
+  if (headerLen > 64 * 1024 || 4 + headerLen > buf.byteLength) return jsonResponse({ error: 'Bad upload header' }, 400);
+  let header: any;
+  try { header = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + headerLen))); } catch { return jsonResponse({ error: 'Bad upload header' }, 400); }
+  const deckId = typeof header?.deckId === 'string' ? header.deckId.slice(0, 120) : '';
+  const files: any[] = Array.isArray(header?.files) ? header.files : [];
+  if (!deckId || files.length === 0 || files.length > MEDIA_MAX_FILES_PER_REQUEST) return jsonResponse({ error: 'Bad upload header' }, 400);
+  const total = files.reduce((n, f) => n + (Number.isInteger(f?.size) && f.size >= 0 ? f.size : NaN), 0);
+  if (!Number.isFinite(total) || 4 + headerLen + total !== buf.byteLength) return jsonResponse({ error: 'Upload sizes do not match' }, 400);
+
+  const usageRow = await env.DB.prepare('SELECT bytes FROM media_usage WHERE user_id = ?').bind(userId).first();
+  let used = Number(usageRow?.bytes || 0);
+  const now = Date.now();
+  let cursor = 4 + headerLen;
+  const results: ({ url: string } | { error: string })[] = [];
+  const puts: Promise<unknown>[] = [];
+  const rows: { key: string; size: number; type: string }[] = [];
+
+  for (const f of files) {
+    const bytes = buf.subarray(cursor, cursor + f.size);
+    cursor += f.size;
+    const ext = String(f.ext || '').toLowerCase();
+    const type = MEDIA_TYPES[ext];
+    if (!type) { results.push({ error: 'type' }); continue; }
+    if (f.size === 0 || f.size > MEDIA_MAX_FILE_BYTES) { results.push({ error: 'size' }); continue; }
+    if (used + f.size > MEDIA_QUOTA_BYTES) { results.push({ error: 'quota' }); continue; }
+    used += f.size;
+    const file = `${bytesToHex(crypto.getRandomValues(new Uint8Array(16)))}.${ext}`;
+    const key = `m/${file}`;
+    puts.push(env.MEDIA.put(key, bytes, { httpMetadata: { contentType: type } }));
+    rows.push({ key, size: f.size, type });
+    results.push({ url: `/api/media/f/${file}` });
+  }
+
+  if (rows.length > 0) {
+    await Promise.all(puts);
+    const added = rows.reduce((n, r) => n + r.size, 0);
+    await env.DB.batch([
+      ...rows.map((r) => env.DB.prepare('INSERT INTO media (key, user_id, deck_id, size, content_type, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(r.key, userId, deckId, r.size, r.type, now)),
+      env.DB.prepare('INSERT INTO media_usage (user_id, bytes) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = bytes + excluded.bytes')
+        .bind(userId, added),
+    ]);
+  }
+  return jsonResponse({ results, usedBytes: used, quotaBytes: MEDIA_QUOTA_BYTES });
+}
+
+// Delete a deck's media (or all of a user's media when deckId is null). Best effort: a failure here
+// must never block deleting the deck itself, and rows are only removed once R2 confirms the delete.
+async function deleteMedia(env: Env, userId: string, deckId: string | null): Promise<void> {
+  if (!env.MEDIA) return;
+  try {
+    const { results = [] } = deckId === null
+      ? await env.DB.prepare('SELECT key, size FROM media WHERE user_id = ?').bind(userId).all()
+      : await env.DB.prepare('SELECT key, size FROM media WHERE user_id = ? AND deck_id = ?').bind(userId, deckId).all();
+    if (results.length === 0) return;
+    const keys = results.map((r: any) => r.key as string);
+    for (let i = 0; i < keys.length; i += 1000) await env.MEDIA.delete(keys.slice(i, i + 1000));
+    const freed = results.reduce((n: number, r: any) => n + Number(r.size || 0), 0);
+    await env.DB.batch([
+      deckId === null
+        ? env.DB.prepare('DELETE FROM media WHERE user_id = ?').bind(userId)
+        : env.DB.prepare('DELETE FROM media WHERE user_id = ? AND deck_id = ?').bind(userId, deckId),
+      env.DB.prepare('UPDATE media_usage SET bytes = MAX(0, bytes - ?) WHERE user_id = ?').bind(freed, userId),
+    ]);
+  } catch (err) {
+    console.error('Media cleanup failed:', err);
+  }
+}
 
 // Starter deck seeding for newly registered users
 async function seedStarterDecks(db: any, userId: string) {
@@ -319,6 +447,13 @@ export default {
         detectedVars: envKeys,
         time: Date.now(),
       });
+    }
+
+    // Imported deck media (public by unguessable name; see MEDIA_TYPES above)
+    if (url.pathname.startsWith('/api/media/f/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const m = url.pathname.match(/^\/api\/media\/f\/([0-9a-f]{32}\.[a-z0-9]{2,5})$/);
+      if (!m || !env.MEDIA) return new Response('Not found', { status: 404 });
+      return serveMedia(request, env, m[1]);
     }
 
     // AI deck generation endpoint
@@ -616,8 +751,9 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         if (!row || !body.password || !(await verifyPassword(String(body.password), row.password_hash, row.salt))) {
           return jsonResponse({ error: 'That password is not right.' }, 403);
         }
+        await deleteMedia(env, user.id, null);
         await env.DB.batch(
-          ['review_logs', 'drafts', 'cards', 'decks', 'feedback', 'sessions'].map((table) =>
+          ['review_logs', 'drafts', 'cards', 'decks', 'feedback', 'media', 'media_usage', 'sessions'].map((table) =>
             env.DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(user.id)
           ).concat(env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id))
         );
@@ -777,6 +913,9 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
           ).run();
         }
 
+        // Media follows the cards, so deleting the source deck below does not delete their images/audio.
+        await env.DB.prepare('UPDATE media SET deck_id = ? WHERE user_id = ? AND deck_id = ?').bind(targetDeckId, user.id, sourceDeckId).run();
+
         // Update target deck timestamp
         await env.DB.prepare('UPDATE decks SET updated_at = ? WHERE id = ? AND user_id = ?').bind(now, targetDeckId, user.id).run();
 
@@ -838,6 +977,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         }
 
         if (request.method === 'DELETE') {
+          await deleteMedia(env, user.id, deckId);
           await env.DB.prepare('DELETE FROM cards WHERE deck_id = ? AND user_id = ?').bind(deckId, user.id).run();
           await env.DB.prepare('DELETE FROM decks WHERE id = ? AND user_id = ?').bind(deckId, user.id).run();
           return jsonResponse({ success: true, message: 'Deck deleted' });
@@ -1194,6 +1334,12 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         ).run();
 
         return jsonResponse({ success: true, id }, 201);
+      }
+
+      // --- 12. MEDIA UPLOAD (images/audio from imported decks) ---
+      if (url.pathname === '/api/media' && request.method === 'POST') {
+        if (!env.MEDIA) return jsonResponse({ error: 'Media storage is not configured' }, 503);
+        return uploadMedia(request, env, user.id);
       }
 
       return jsonResponse({ error: 'Endpoint not found' }, 404);
