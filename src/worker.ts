@@ -3,6 +3,7 @@ interface Env {
   ENVIRONMENT?: string;
   DB?: any;
   ASSETS?: any;
+  MEDIA?: any; // R2 bucket "ankitti-media" (imported deck images/audio)
 }
 
 // ==========================================
