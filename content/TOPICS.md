@@ -28,7 +28,7 @@ Format: `- [ ] Working title — search phrases`
 
 - [x] How to write good flashcards: 10 rules that save hours → /blog/how-to-write-good-flashcards-10-rules-that-save-hours/ (2026-11-28)
 - [x] One fact per card: why atomic flashcards work → /blog/one-fact-per-card-why-atomic-flashcards-work/ (2026-11-29)
-- [ ] Cloze deletion cards: when to use them and when not to — cloze deletion anki, fill in the blank flashcards
+- [x] Cloze deletion cards: when to use them and when not to → /blog/cloze-deletion-cards-when-to-use-them-and-when-not-to/ (2026-11-30)
 - [ ] How to make flashcards from lecture notes — make flashcards from notes, lecture to flashcards
 - [ ] Pictures on flashcards: when an image beats words — image flashcards, visual flashcards
 - [ ] Should you make your own flashcards or use shared decks? — premade anki decks vs own cards, shared decks
