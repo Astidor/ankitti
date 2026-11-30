@@ -736,9 +736,10 @@ export function App() {
               <KittyAvatar size={36} />
               <span className="min-w-0">
                 <span className="st-account-name block">{account.name}</span>
-                <span className="st-account-sub">{account.email ? 'Saved to your account' : 'Guest'}</span>
+                <span className="st-account-sub block">{account.email ? 'Saved to your account' : 'Guest'}</span>
               </span>
             </button>
+            <div className="st-account-tools">
             <button
               className="st-icon-btn"
               onClick={() => {
@@ -761,6 +762,7 @@ export function App() {
             >
               <Home size={18} />
             </button>
+            </div>
           </div>
         </div>
       </aside>
