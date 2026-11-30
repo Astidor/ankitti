@@ -115,6 +115,116 @@ async function getSqlInstance() {
   return sqlJsInstance;
 }
 
+// Empty, or a long bare number such as an export ID (84886455135). Short numbers ("21", "1945") are real content.
+function isIdLike(v: string): boolean {
+  return !v.trim() || /^\d{6,}$/.test(v.trim());
+}
+
+// True when a field has readable text once images, audio tags and HTML are removed
+// (media files are not imported, so an image-only field would show as a broken picture).
+function hasText(v: string): boolean {
+  return v.replace(/<img\b[^>]*>/gi, '').replace(/\[sound:[^\]]*\]/gi, '').replace(/<[^>]+>/g, '').trim().length > 0;
+}
+
+// Pick which field becomes the card's front. Trust the deck's own template when it names a field with text;
+// otherwise use the first field with real text that is not an ID. Falls back to field 0, the old behaviour.
+export function chooseFrontIndex(fields: string[], templateIdx: number | undefined): number {
+  if (templateIdx !== undefined && templateIdx < fields.length && hasText(fields[templateIdx])) return templateIdx;
+  if (templateIdx === undefined && fields.length > 0 && hasText(fields[0]) && !isIdLike(fields[0])) return 0;
+  const firstReal = fields.findIndex((f) => hasText(f) && !isIdLike(f));
+  return firstReal >= 0 ? firstReal : 0;
+}
+
+// The first field a front template actually displays. Skips conditionals ({{#X}} {{^X}} {{/X}}),
+// type-in answer boxes ({{type:X}} names the ANSWER field), hints and special fields like {{Tags}}.
+export function frontFieldFromTemplate(qfmt: string, fieldNames: string[]): number | undefined {
+  for (const m of qfmt.matchAll(/\{\{([^}]+)\}\}/g)) {
+    const inner = m[1].trim();
+    if (/^[#^/!]/.test(inner)) continue;
+    const parts = inner.split(':');
+    const name = parts.pop()!.trim();
+    const filters = parts.map((p) => p.trim().toLowerCase());
+    if (filters.some((f) => f === 'type' || f === 'hint' || f.startsWith('type'))) continue;
+    let idx = fieldNames.indexOf(name);
+    if (idx < 0) idx = fieldNames.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+    if (idx >= 0) return idx;
+  }
+  return undefined;
+}
+
+// Read the first string field (protobuf field 1 = q_format) from a modern Anki template config blob.
+function readProtoString1(buf: Uint8Array): string | undefined {
+  let i = 0;
+  const varint = () => {
+    let result = 0, shift = 0, b = 0;
+    do {
+      if (i >= buf.length) throw new Error('truncated');
+      b = buf[i++];
+      result += (b & 0x7f) * 2 ** shift;
+      shift += 7;
+    } while (b & 0x80);
+    return result;
+  };
+  while (i < buf.length) {
+    const key = varint();
+    const fieldNo = Math.floor(key / 8);
+    const wireType = key & 7;
+    if (wireType === 2) {
+      const len = varint();
+      if (fieldNo === 1) return new TextDecoder().decode(buf.subarray(i, i + len));
+      i += len;
+    } else if (wireType === 0) varint();
+    else if (wireType === 1) i += 8;
+    else if (wireType === 5) i += 4;
+    else return undefined;
+  }
+  return undefined;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function readFrontFieldIndexes(db: any): Map<string, number> {
+  const out = new Map<string, number>();
+
+  // Older packages (collection.anki2 / .anki21): note types live as JSON in col.models.
+  try {
+    const rawModels = db.exec('SELECT models FROM col LIMIT 1')[0]?.values[0]?.[0];
+    if (rawModels) {
+      const models = JSON.parse(rawModels as string) as Record<string, { flds?: { name: string; ord: number }[]; tmpls?: { qfmt?: string; ord?: number }[] }>;
+      for (const [mid, m] of Object.entries(models)) {
+        const names = [...(m?.flds || [])].sort((a, b) => a.ord - b.ord).map((f) => f.name);
+        const first = [...(m?.tmpls || [])].sort((a, b) => (a.ord ?? 0) - (b.ord ?? 0))[0];
+        const idx = frontFieldFromTemplate(first?.qfmt || '', names);
+        if (idx !== undefined) out.set(mid, idx);
+      }
+    }
+  } catch {
+    // No usable JSON models; try the modern tables below
+  }
+
+  // Newer packages (Anki 2.1.50+): separate `fields` and `templates` tables, template text in a protobuf blob.
+  try {
+    const fieldRows = db.exec('SELECT ntid, ord, name FROM fields ORDER BY ntid, ord')[0]?.values || [];
+    const namesByType = new Map<string, string[]>();
+    for (const [ntid, ord, name] of fieldRows) {
+      const key = String(ntid);
+      if (!namesByType.has(key)) namesByType.set(key, []);
+      namesByType.get(key)![Number(ord)] = String(name);
+    }
+    const templateRows = db.exec('SELECT ntid, config FROM templates WHERE ord = 0')[0]?.values || [];
+    for (const [ntid, config] of templateRows) {
+      const key = String(ntid);
+      if (out.has(key) || !(config instanceof Uint8Array)) continue;
+      const qfmt = readProtoString1(config);
+      const idx = qfmt ? frontFieldFromTemplate(qfmt, namesByType.get(key) || []) : undefined;
+      if (idx !== undefined) out.set(key, idx);
+    }
+  } catch {
+    // Not a modern collection
+  }
+
+  return out;
+}
+
 // 1. APKG Parser using JSZip, fzstd and sql.js
 async function parseApkgFile(file: File, targetDeckId?: string): Promise<ImportResult> {
   const zip = new JSZip();
@@ -189,18 +299,23 @@ async function parseApkgFile(file: File, targetDeckId?: string): Promise<ImportR
   }
 
   // 2. Query notes and cards first to determine which decks actually have cards
-  const notesQuery = db.exec('SELECT id, flds, tags FROM notes');
+  const notesQuery = db.exec('SELECT id, mid, flds, tags FROM notes');
+
+  // Map note type id -> index of the field shown on the front of its first card template.
+  // Many shared decks put an ID or sort field first, so fields[0] is not always the question.
+  const frontFieldIndex = readFrontFieldIndexes(db);
   const cardsQuery = db.exec('SELECT id, nid, did, ivl, factor, reps, lapses, type, due FROM cards');
 
-  const notesMap = new Map<number, { flds: string[]; tags: string[] }>();
+  const notesMap = new Map<number, { flds: string[]; tags: string[]; frontIdx: number }>();
   if (notesQuery.length > 0) {
     for (const row of notesQuery[0].values) {
       const nid = row[0] as number;
-      const fldsRaw = (row[1] as string) || '';
-      const tagsRaw = (row[2] as string) || '';
+      const mid = String(row[1]);
+      const fldsRaw = (row[2] as string) || '';
+      const tagsRaw = (row[3] as string) || '';
       const fields = fldsRaw.split('\x1f').map(cleanAnkiHtml);
       const tags = tagsRaw.trim().split(/\s+/).filter(Boolean);
-      notesMap.set(nid, { flds: fields, tags });
+      notesMap.set(nid, { flds: fields, tags, frontIdx: chooseFrontIndex(fields, frontFieldIndex.get(mid)) });
     }
   }
 
@@ -273,8 +388,8 @@ async function parseApkgFile(file: File, targetDeckId?: string): Promise<ImportR
       const note = notesMap.get(nid);
       if (!note || note.flds.length === 0) continue;
 
-      const front = note.flds[0] || 'Untitled Card';
-      const back = note.flds.slice(1).join('\n\n') || '';
+      const front = note.flds[note.frontIdx] || 'Untitled Card';
+      const back = note.flds.filter((f, i) => i !== note.frontIdx && f.trim() && !(i < note.frontIdx && isIdLike(f))).join('\n\n') || '';
 
       const detectedType = detectCardType(front);
       const ease = factor > 0 ? factor / 1000 : 2.5;
