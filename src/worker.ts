@@ -74,10 +74,24 @@ const FEEDBACK_PER_HOUR = 5;
 // D1 Schema Auto-Initialization
 // ==========================================
 let schemaInitialized = false;
+let schemaRetryAfter = 0;
 async function ensureSchema(db: any) {
-  if (schemaInitialized || !db) return;
+  if (schemaInitialized || !db || Date.now() < schemaRetryAfter) return;
   try {
-    await db.exec(`
+    // D1's exec() runs each LINE as its own statement, so these multi-line CREATE TABLEs
+    // used to fail on the first line and silently skip everything (including new indexes).
+    // Split on ';' and run them as prepared statements in one batch instead.
+    const statements = SCHEMA_SQL.split(';').map((s) => s.trim()).filter(Boolean);
+    await db.batch(statements.map((s) => db.prepare(s)));
+    schemaInitialized = true;
+  } catch (err) {
+    // Don't retry on every request if something is wrong; try again in 10 minutes.
+    schemaRetryAfter = Date.now() + 10 * 60 * 1000;
+    console.error('Schema initialization error:', err);
+  }
+}
+
+const SCHEMA_SQL = `
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
         email TEXT UNIQUE NOT NULL,
@@ -168,12 +182,7 @@ async function ensureSchema(db: any) {
       CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
       CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
-    `);
-    schemaInitialized = true;
-  } catch (err) {
-    console.error('Schema initialization error:', err);
-  }
-}
+`;
 
 // Starter deck seeding for newly registered users
 async function seedStarterDecks(db: any, userId: string) {
