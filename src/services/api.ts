@@ -114,6 +114,25 @@ class ApiService {
     this.setToken(null);
   }
 
+  /** Sends an idea, bug report or note to the Ankitti team. */
+  public async sendFeedback(feedback: {
+    type: 'idea' | 'bug' | 'other';
+    message: string;
+    contactOk: boolean;
+    page?: string;
+    app?: string;
+  }): Promise<void> {
+    const res = await fetch(`${API_BASE}/feedback`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(feedback),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not send your feedback. Please try again.');
+    }
+  }
+
   public async getMe(): Promise<UserAccount | null> {
     if (!this.token) return null;
     try {

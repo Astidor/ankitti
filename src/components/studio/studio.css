@@ -240,7 +240,7 @@
   .st-side { display: none; }
   .st-topbar { display: flex; }
   .st-dock { display: grid; }
-  .st-canvas { padding: 22px 16px 120px; }
+  .st-canvas { padding: 22px 16px 150px; }
 }
 
 /* ── Banners ── */
@@ -797,6 +797,47 @@ textarea.st-text { min-height: 96px; resize: vertical; line-height: 1.5; }
   border: 2.5px solid var(--st-ink);
   box-shadow: 0 12px 32px var(--c-shadow);
   animation: st-pop 180ms ease;
+}
+
+/* Floating feedback button (signed-in studio only, hidden while studying) */
+.st-feedback-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 16px 0 13px;
+  border-radius: 999px;
+  border: 2px solid var(--st-ink);
+  background: var(--st-paper);
+  color: var(--st-ink);
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  box-shadow: 0 3px 0 var(--c-drop);
+  cursor: pointer;
+  opacity: 0.92;
+  transition: transform 140ms cubic-bezier(.3,.7,.4,1.4), box-shadow 140ms, opacity 140ms, background-color 140ms;
+}
+.st-feedback-fab:hover { opacity: 1; transform: translateY(-1px); box-shadow: 0 4px 0 var(--c-drop); background: var(--c-raised); }
+.st-feedback-fab:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--c-drop); }
+.st-feedback-fab svg { color: var(--st-pink); }
+.st-feedback-fab:focus-visible { outline: 3px solid var(--st-pink); outline-offset: 2px; }
+@media (max-width: 860px) {
+  /* A round icon just above the bottom dock, clear of its buttons. */
+  .st-feedback-fab {
+    right: 12px;
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    width: 44px;
+    height: 44px;
+    min-height: 0;
+    padding: 0;
+    justify-content: center;
+  }
+  .st-feedback-fab span { display: none; }
 }
 
 /* Review request on the session-complete screen */

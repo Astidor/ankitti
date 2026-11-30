@@ -85,6 +85,21 @@ CREATE TABLE IF NOT EXISTS drafts (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- Ideas, bug reports and notes sent from the in-app feedback button.
+-- Read them in the D1 console: SELECT * FROM feedback ORDER BY created_at DESC LIMIT 50;
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'idea',
+  message TEXT NOT NULL,
+  contact_ok INTEGER NOT NULL DEFAULT 0,
+  page TEXT,
+  app TEXT,
+  user_agent TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
 CREATE INDEX IF NOT EXISTS idx_decks_user ON decks(user_id);
 CREATE INDEX IF NOT EXISTS idx_cards_user_deck ON cards(user_id, deck_id);
@@ -94,3 +109,4 @@ CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
 CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_drafts_user ON drafts(user_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);

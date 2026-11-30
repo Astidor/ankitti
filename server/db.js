@@ -115,6 +115,23 @@ export function getDatabase() {
     );
   `);
 
+  // 7. Feedback from the in-app feedback button
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS feedback (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'idea',
+      message TEXT NOT NULL,
+      contact_ok INTEGER NOT NULL DEFAULT 0,
+      page TEXT,
+      app TEXT,
+      user_agent TEXT,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
+  `);
+
   return db;
 }
 

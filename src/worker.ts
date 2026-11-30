@@ -64,6 +64,11 @@ function jsonResponse(data: any, status = 200, headers: Record<string, string> =
   });
 }
 
+// Feedback sent from the in-app feedback button
+const FEEDBACK_TYPES = ['idea', 'bug', 'other'];
+const FEEDBACK_MAX_LENGTH = 2000;
+const FEEDBACK_PER_HOUR = 5;
+
 // ==========================================
 // D1 Schema Auto-Initialization
 // ==========================================
@@ -143,6 +148,17 @@ async function ensureSchema(db: any) {
         data_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS feedback (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'idea',
+        message TEXT NOT NULL,
+        contact_ok INTEGER NOT NULL DEFAULT 0,
+        page TEXT,
+        app TEXT,
+        user_agent TEXT,
+        created_at INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
       CREATE INDEX IF NOT EXISTS idx_decks_user ON decks(user_id);
       CREATE INDEX IF NOT EXISTS idx_cards_user_deck ON cards(user_id, deck_id);
@@ -150,6 +166,7 @@ async function ensureSchema(db: any) {
       CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
       CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
       CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
     `);
     schemaInitialized = true;
   } catch (err) {
@@ -590,7 +607,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
           return jsonResponse({ error: 'That password is not right.' }, 403);
         }
         await env.DB.batch(
-          ['review_logs', 'drafts', 'cards', 'decks', 'sessions'].map((table) =>
+          ['review_logs', 'drafts', 'cards', 'decks', 'feedback', 'sessions'].map((table) =>
             env.DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(user.id)
           ).concat(env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id))
         );
@@ -1127,6 +1144,46 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
       if (draftMatch && request.method === 'DELETE') {
         await env.DB.prepare('DELETE FROM drafts WHERE id = ? AND user_id = ?').bind(draftMatch[1], user.id).run();
         return jsonResponse({ success: true });
+      }
+
+      // --- 11. FEEDBACK (ideas, bugs and notes for the owner) ---
+      if (url.pathname === '/api/feedback' && request.method === 'POST') {
+        const body: any = await request.json().catch(() => ({}));
+        const type = FEEDBACK_TYPES.includes(body.type) ? body.type : 'other';
+        const message = typeof body.message === 'string' ? body.message.trim() : '';
+        if (!message) {
+          return jsonResponse({ error: 'Please write a few words first.' }, 400);
+        }
+        if (message.length > FEEDBACK_MAX_LENGTH) {
+          return jsonResponse({ error: `Please keep it under ${FEEDBACK_MAX_LENGTH} characters.` }, 400);
+        }
+
+        // Per-user limit, answered by idx_feedback_user_created (reads at most a handful of rows).
+        const now = Date.now();
+        const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?')
+          .bind(user.id, now - 3600000)
+          .first();
+        if ((recent?.n ?? 0) >= FEEDBACK_PER_HOUR) {
+          return jsonResponse({ error: 'Thanks, that’s plenty for now! Please try again in an hour.' }, 429);
+        }
+
+        const id = `fb_${now}_${bytesToHex(crypto.getRandomValues(new Uint8Array(4)))}`;
+        await env.DB.prepare(`
+          INSERT INTO feedback (id, user_id, type, message, contact_ok, page, app, user_agent, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          id,
+          user.id,
+          type,
+          message,
+          body.contactOk ? 1 : 0,
+          typeof body.page === 'string' ? body.page.trim().slice(0, 100) : null,
+          typeof body.app === 'string' ? body.app.trim().slice(0, 40) : null,
+          (request.headers.get('User-Agent') || '').slice(0, 300) || null,
+          now
+        ).run();
+
+        return jsonResponse({ success: true, id }, 201);
       }
 
       return jsonResponse({ error: 'Endpoint not found' }, 404);

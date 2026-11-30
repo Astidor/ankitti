@@ -38,6 +38,7 @@ import { KittyBow, KittyAvatar } from './components/common/KittyIllustrations';
 import { CreateButton, CreateSheet } from './components/studio/Menus';
 import './components/studio/studio.css';
 import { PwaInstallModal } from './components/common/PwaInstallModal';
+import { FeedbackButton } from './components/feedback/FeedbackButton';
 import { setThemePreference, useTheme } from './services/themePreference';
 import { isAndroidApp, saveFile } from './services/nativeApp';
 
@@ -886,6 +887,9 @@ export function App() {
       )}
 
       <CreateSheet open={isCreateSheetOpen} onClose={() => setIsCreateSheetOpen(false)} actions={createActions} />
+
+      {/* Signed-in only (the endpoint needs an account), and kept out of the way while studying. */}
+      {account.email && !activeStudyDeck && <FeedbackButton page={currentTab} />}
 
       {/* Global Modals */}
       {(targetDeckForCard || decks[0]) && (
