@@ -38,3 +38,15 @@ const PASTEL_TOKENS: Record<string, string> = {
  */
 export const themedColour = (hex: string) =>
   PASTEL_TOKENS[hex.toLowerCase()] ?? `color-mix(in srgb, ${hex} 32%, var(--c-mix))`;
+
+export const DECK_COLOURS = [C.pinkSoft, C.lilac, C.mint, C.butter, C.peach, C.sky];
+
+/** The deck's own colour, themed, or null to use the next colour in the set. */
+const deckPastel = (hex?: string): string | null => {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex) || hex.toLowerCase() === '#d84570') return null;
+  return themedColour(hex);
+};
+
+/** The colour a deck is drawn in everywhere: its own pastel, or the next one in the set. */
+export const deckColour = (deck: { color?: string }, index: number) =>
+  deckPastel(deck.color) ?? DECK_COLOURS[index % DECK_COLOURS.length];

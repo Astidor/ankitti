@@ -18,7 +18,9 @@ import { Deck, DeckStats } from '../../types/anki';
 import { sounds } from '../../services/audio';
 import { Ears, KittyShape } from '../landing/kitty';
 import { usePopover } from '../studio/Menus';
-import { C, themedColour } from '../../theme';
+import { DECK_COLOURS, deckColour } from '../../theme';
+
+export { DECK_COLOURS, deckColour };
 
 export type StudyFilterMode = 'due' | 'all' | 'flagged' | 'highYield';
 
@@ -37,16 +39,7 @@ interface DeckListProps {
   onMergeDeck?: (deck?: Deck) => void;
 }
 
-export const DECK_COLOURS = [C.pinkSoft, C.lilac, C.mint, C.butter, C.peach, C.sky];
 const SECONDS_PER_CARD = 10;
-
-/** The deck's own colour, themed, or null to use the next colour in the set. */
-const deckPastel = (hex?: string): string | null => {
-  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex) || hex.toLowerCase() === '#d84570') return null; // starter decks share one placeholder colour
-  return themedColour(hex);
-};
-/** The colour a deck is drawn in everywhere: its own pastel, or the next one in the set. */
-export const deckColour = (deck: Deck, index: number) => deckPastel(deck.color) ?? DECK_COLOURS[index % DECK_COLOURS.length];
 
 const isEmoji = (s?: string) => !!s && /\p{Extended_Pictographic}/u.test(s);
 

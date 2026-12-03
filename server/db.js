@@ -1,16 +1,19 @@
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import fs from 'node:fs';
 
 const DB_PATH = path.resolve(process.cwd(), 'ankitti.db');
 
 export function getDatabase() {
   const db = new DatabaseSync(DB_PATH);
   
-  // Enable foreign keys and WAL mode for better concurrency
+  // Enable foreign keys, WAL mode, and tuned cache/temp storage for concurrency and speed
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  db.exec('PRAGMA temp_store = MEMORY;');
+  db.exec('PRAGMA cache_size = -16000;');
+  db.exec('PRAGMA busy_timeout = 5000;');
 
   // 1. Users table
   db.exec(`
@@ -130,6 +133,15 @@ export function getDatabase() {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_decks_user_updated ON decks(user_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_cards_user_due ON cards(user_id, due);
+    CREATE INDEX IF NOT EXISTS idx_cards_user_deck_due ON cards(user_id, deck_id, due);
+    CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
+    CREATE INDEX IF NOT EXISTS idx_reviews_user_ts ON review_logs(user_id, timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
+    CREATE INDEX IF NOT EXISTS idx_drafts_user ON drafts(user_id);
   `);
 
   return db;
@@ -147,7 +159,7 @@ export function verifyPassword(password, hash, salt) {
 }
 
 // Seed initial database structure (no default credentials in production)
-export function seedDatabase(db) {
+export function seedDatabase(_db) {
   // Database schema is initialized via getDatabase()
 }
 

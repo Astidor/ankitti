@@ -1,5 +1,5 @@
 // Ankitti 🎀 Service Worker — Full Offline Support & Mobile PWA Cache
-const CACHE_NAME = 'ankitti-pwa-v2';
+const CACHE_NAME = 'ankitti-pwa-v3';
 
 // Essential App Shell assets to precache on installation
 const PRECACHE_ASSETS = [
@@ -91,7 +91,28 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Cloudflare D1 API Requests -> Network-first, fallback to offline error payload
+  // 3. Immutable hashed assets & imported deck media -> Cache-First without redundant revalidation
+  const isImmutable =
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/api/media/f/') ||
+    url.pathname === '/sql-wasm.wasm';
+  if (isImmutable) {
+    event.respondWith(
+      caches.match(request).then((cachedResponse) => {
+        if (cachedResponse) return cachedResponse;
+        return fetch(request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return networkResponse;
+        });
+      })
+    );
+    return;
+  }
+
+  // 4. Cloudflare D1 API Requests -> Network-first, fallback to offline error payload
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(request).catch(async () => {

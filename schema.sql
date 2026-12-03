@@ -100,14 +100,21 @@ CREATE TABLE IF NOT EXISTS feedback (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
-CREATE INDEX IF NOT EXISTS idx_decks_user ON decks(user_id);
-CREATE INDEX IF NOT EXISTS idx_cards_user_deck ON cards(user_id, deck_id);
-CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due);
-CREATE INDEX IF NOT EXISTS idx_reviews_user ON review_logs(user_id);
-CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
-CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
+-- Drop redundant/prefix indexes superseded by primary keys or composite covering indexes
+DROP INDEX IF EXISTS idx_sessions_token;
+DROP INDEX IF EXISTS idx_decks_user;
+DROP INDEX IF EXISTS idx_cards_user_deck;
+DROP INDEX IF EXISTS idx_reviews_user;
+
+-- Covering/sorted indexes matching every hot query path
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_decks_user_updated ON decks(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cards_user_due ON cards(user_id, due);
+CREATE INDEX IF NOT EXISTS idx_cards_user_deck_due ON cards(user_id, deck_id, due);
+CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_user_ts ON review_logs(user_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
 CREATE INDEX IF NOT EXISTS idx_drafts_user ON drafts(user_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
 

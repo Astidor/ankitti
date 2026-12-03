@@ -11,7 +11,7 @@ interface AiDeckModalProps {
   decks?: Deck[];
   initialDeckId?: string | null;
   onClose: () => void;
-  onDeckCreated: (deck: Deck, cards: Card[]) => void;
+  onDeckCreated: (deck: Deck, cards: Card[]) => void | Promise<void>;
   /** Called when the AI needs an account; should open sign-up. */
   onNeedSignIn?: () => void;
 }
@@ -131,34 +131,28 @@ export const AiDeckModal: React.FC<AiDeckModalProps> = ({ isOpen, decks = [], in
           createdAt: now,
           updatedAt: now,
         };
-        await api.createDeck(deck);
       }
 
-      const created: Card[] = [];
       const picked = result.cards.filter((_, i) => selected[i] !== false);
-      for (let i = 0; i < picked.length; i++) {
-        const item = picked[i];
-        const card: Card = {
-          id: `card_ai_${i}_${now}`,
-          deckId: deck.id,
-          type: item.type,
-          front: item.front,
-          back: item.back,
-          tags: item.tags || ['AI'],
-          createdAt: now,
-          due: now,
-          interval: 0,
-          easeFactor: 2.5,
-          repetitions: 0,
-          lapses: 0,
-          state: 'new',
-          stepIndex: 0,
-          medicalMeta: { highYield: true, takeaway: item.takeaway, mnemonic: item.mnemonic, clinicalPearl: item.takeaway },
-        };
-        created.push(await api.createCard(card));
-      }
+      const created: Card[] = picked.map((item, i) => ({
+        id: `card_ai_${i}_${now}`,
+        deckId: deck.id,
+        type: item.type,
+        front: item.front,
+        back: item.back,
+        tags: item.tags || ['AI'],
+        createdAt: now,
+        due: now,
+        interval: 0,
+        easeFactor: 2.5,
+        repetitions: 0,
+        lapses: 0,
+        state: 'new',
+        stepIndex: 0,
+        medicalMeta: { highYield: true, takeaway: item.takeaway, mnemonic: item.mnemonic, clinicalPearl: item.takeaway },
+      }));
+      await onDeckCreated(deck, created);
       sounds.playRating(4);
-      onDeckCreated(deck, created);
       onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'The cards couldn’t be saved. Please try again.');

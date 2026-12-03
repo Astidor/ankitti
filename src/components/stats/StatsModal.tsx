@@ -78,10 +78,24 @@ export const StatsModal: React.FC<StatsModalProps> = ({ isOpen, isInline = false
     const exam = account.examDateSet && account.examDate ? new Date(`${account.examDate}T12:00:00`) : null;
     const examDays = exam && !isNaN(exam.getTime()) ? Math.ceil((exam.getTime() - now) / DAY) : null;
 
+    const cardsByDeck = new Map<string, Card[]>();
+    for (const c of cards) {
+      let list = cardsByDeck.get(c.deckId);
+      if (!list) {
+        list = [];
+        cardsByDeck.set(c.deckId, list);
+      }
+      list.push(c);
+    }
+
     const perDeck = decks.map((d, i) => {
-      const own = cards.filter((c) => c.deckId === d.id);
-      const due = own.filter((c) => c.state === 'new' || c.state === 'learning' || c.due <= now).length;
-      const mature = own.filter((c) => stageOf(c) === 'mature').length;
+      const own = cardsByDeck.get(d.id) || [];
+      let due = 0;
+      let mature = 0;
+      for (const c of own) {
+        if (c.state === 'new' || c.state === 'learning' || c.due <= now) due++;
+        if (stageOf(c) === 'mature') mature++;
+      }
       return { deck: d, colour: deckColour(d, i), total: own.length, due, mature };
     });
 

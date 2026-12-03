@@ -288,10 +288,11 @@ export class StorageService {
   public getDecks(): Deck[] {
     const key = `${STORAGE_PREFIX}decks_${this.activeAccountId}`;
     const data = localStorage.getItem(key);
+    const fallback = this.activeAccountId === DEFAULT_GUEST_ACCOUNT.id ? INITIAL_DECKS : [];
     try {
-      return data ? JSON.parse(data) : INITIAL_DECKS;
+      return data ? JSON.parse(data) : fallback;
     } catch {
-      return INITIAL_DECKS;
+      return fallback;
     }
   }
 
@@ -380,11 +381,12 @@ export class StorageService {
   public getCards(deckId?: string): Card[] {
     const key = `${STORAGE_PREFIX}cards_${this.activeAccountId}`;
     const data = localStorage.getItem(key);
+    const fallback = this.activeAccountId === DEFAULT_GUEST_ACCOUNT.id ? INITIAL_CARDS : [];
     let cards: Card[] = [];
     try {
-      cards = data ? JSON.parse(data) : INITIAL_CARDS;
+      cards = data ? JSON.parse(data) : fallback;
     } catch {
-      cards = INITIAL_CARDS;
+      cards = fallback;
     }
     if (deckId) {
       return cards.filter(c => c.deckId === deckId);

@@ -18,6 +18,9 @@
   Content-Type: application/json
   Cache-Control: public, max-age=3600
 
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /sql-wasm.wasm
   Content-Type: application/wasm
   Cache-Control: public, max-age=31536000, immutable

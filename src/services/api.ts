@@ -326,7 +326,7 @@ class ApiService {
     storage.bulkAddCards(cards);
     if (!this.token || cards.length === 0) return;
     try {
-      const chunkSize = 50;
+      const chunkSize = 100;
       for (let i = 0; i < cards.length; i += chunkSize) {
         const chunk = cards.slice(i, i + chunkSize);
         await fetch(`${API_BASE}/cards/batch`, {
@@ -380,8 +380,20 @@ class ApiService {
         headers: this.getHeaders(),
       });
       if (!res.ok) return storage.getReviewLogs();
-      const logs = await res.json();
-      return logs;
+      const rows = await res.json();
+      if (!Array.isArray(rows)) return storage.getReviewLogs();
+      return rows.map((r: any) => ({
+        id: r.id,
+        cardId: r.cardId,
+        deckId: r.deckId || '',
+        rating: r.rating,
+        timeTakenMs: r.timeTakenMs ?? r.timeTaken ?? 0,
+        timestamp: r.timestamp,
+        prevInterval: r.prevInterval ?? r.lastInterval ?? 0,
+        newInterval: r.newInterval ?? r.interval ?? 1,
+        prevEase: r.prevEase ?? 2.5,
+        newEase: r.newEase ?? 2.5,
+      }));
     } catch {
       return storage.getReviewLogs();
     }

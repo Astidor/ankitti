@@ -49,7 +49,21 @@ async function hashPassword(password: string, saltHex?: string): Promise<{ hash:
 
 async function verifyPassword(password: string, hash: string, salt: string): Promise<boolean> {
   const computed = await hashPassword(password, salt);
-  return computed.hash === hash;
+  if (computed.hash.length !== hash.length) return false;
+  let diff = 0;
+  for (let i = 0; i < computed.hash.length; i++) {
+    diff |= computed.hash.charCodeAt(i) ^ hash.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
 }
 
 function jsonResponse(data: any, status = 200, headers: Record<string, string> = {}): Response {
@@ -57,6 +71,7 @@ function jsonResponse(data: any, status = 200, headers: Record<string, string> =
     status,
     headers: {
       'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
@@ -75,9 +90,26 @@ const FEEDBACK_PER_HOUR = 5;
 // ==========================================
 let schemaInitialized = false;
 let schemaRetryAfter = 0;
+const LATEST_INDEXES = [
+  'idx_decks_user_updated',
+  'idx_cards_user_due',
+  'idx_cards_user_deck_due',
+  'idx_reviews_user_ts',
+  'idx_sessions_expires',
+  'idx_drafts_user',
+];
 async function ensureSchema(db: any) {
   if (schemaInitialized || !db || Date.now() < schemaRetryAfter) return;
   try {
+    // Fast-path check on Worker cold starts: avoid running 26 DDL statements if already migrated.
+    const existing = await db.prepare(
+      `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name IN (${LATEST_INDEXES.map(() => '?').join(',')})`
+    ).bind(...LATEST_INDEXES).first();
+    if (Number(existing?.n || 0) === LATEST_INDEXES.length) {
+      schemaInitialized = true;
+      return;
+    }
+
     // D1's exec() runs each LINE as its own statement, so these multi-line CREATE TABLEs
     // used to fail on the first line and silently skip everything (including new indexes).
     // Split on ';' and run them as prepared statements in one batch instead.
@@ -174,13 +206,19 @@ const SCHEMA_SQL = `
         user_agent TEXT,
         created_at INTEGER NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
-      CREATE INDEX IF NOT EXISTS idx_decks_user ON decks(user_id);
-      CREATE INDEX IF NOT EXISTS idx_cards_user_deck ON cards(user_id, deck_id);
-      CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due);
-      CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
-      CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
+      DROP INDEX IF EXISTS idx_sessions_token;
+      DROP INDEX IF EXISTS idx_decks_user;
+      DROP INDEX IF EXISTS idx_cards_user_deck;
+      DROP INDEX IF EXISTS idx_reviews_user;
       CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_decks_user_updated ON decks(user_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_cards_user_due ON cards(user_id, due);
+      CREATE INDEX IF NOT EXISTS idx_cards_user_deck_due ON cards(user_id, deck_id, due);
+      CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
+      CREATE INDEX IF NOT EXISTS idx_reviews_user_ts ON review_logs(user_id, timestamp DESC);
+      CREATE INDEX IF NOT EXISTS idx_review_logs_card ON review_logs(card_id);
+      CREATE INDEX IF NOT EXISTS idx_drafts_user ON drafts(user_id);
       CREATE INDEX IF NOT EXISTS idx_feedback_user_created ON feedback(user_id, created_at);
       CREATE TABLE IF NOT EXISTS media (
         key TEXT PRIMARY KEY,
@@ -315,22 +353,7 @@ async function deleteMedia(env: Env, userId: string, deckId: string | null): Pro
 // Starter deck seeding for newly registered users
 async function seedStarterDecks(db: any, userId: string) {
   const now = Date.now();
-  const deckId = `deck_welcome_${Date.now()}`;
-  
-  await db.prepare(`
-    INSERT INTO decks (id, user_id, name, description, icon, color, settings_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(
-    deckId,
-    userId,
-    '🌸 Welcome to Ankitti 🎀',
-    'Starter deck with tips on how to master spaced repetition and Ankitti magic.',
-    '🎀',
-    '#ff4d88',
-    JSON.stringify({ learningSteps: [1, 10], relearningSteps: [10], graduatingInterval: 1, easyInterval: 4 }),
-    now,
-    now
-  ).run();
+  const deckId = `deck_welcome_${now}`;
 
   const starterCards = [
     {
@@ -350,57 +373,85 @@ async function seedStarterDecks(db: any, userId: string) {
     }
   ];
 
-  for (let i = 0; i < starterCards.length; i++) {
-    const card = starterCards[i];
-    await db.prepare(`
-      INSERT INTO cards (
-        id, user_id, deck_id, type, front, back, front_image, back_image, tags_json,
-        due, interval, ease_factor, repetitions, lapses, state, step_index,
-        medical_meta_json, flagged, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const statements = [
+    db.prepare(`
+      INSERT INTO decks (id, user_id, name, description, icon, color, settings_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
-      `card_welcome_${i}_${Date.now()}`,
-      userId,
       deckId,
-      'basic',
-      card.front,
-      card.back,
-      null,
-      null,
-      JSON.stringify(['Welcome', 'Ankitti']),
-      now + i * 60000,
-      0,
-      2.5,
-      0,
-      0,
-      'new',
-      0,
-      JSON.stringify({ takeaway: card.takeaway, mnemonic: '' }),
-      0,
+      userId,
+      '🌸 Welcome to Ankitti 🎀',
+      'Starter deck with tips on how to master spaced repetition and Ankitti magic.',
+      '🎀',
+      '#ff4d88',
+      JSON.stringify({ learningSteps: [1, 10], relearningSteps: [10], graduatingInterval: 1, easyInterval: 4 }),
+      now,
       now
-    ).run();
-  }
+    ),
+    ...starterCards.map((card, i) =>
+      db.prepare(`
+        INSERT INTO cards (
+          id, user_id, deck_id, type, front, back, front_image, back_image, tags_json,
+          due, interval, ease_factor, repetitions, lapses, state, step_index,
+          medical_meta_json, flagged, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        `card_welcome_${i}_${now}`,
+        userId,
+        deckId,
+        'basic',
+        card.front,
+        card.back,
+        null,
+        null,
+        JSON.stringify(['Welcome', 'Ankitti']),
+        now + i * 60000,
+        0,
+        2.5,
+        0,
+        0,
+        'new',
+        0,
+        JSON.stringify({ takeaway: card.takeaway, mnemonic: '' }),
+        0,
+        now
+      )
+    )
+  ];
+
+  await db.batch(statements);
 }
 
-// Session authentication helper
+// Session authentication helper (single JOIN query to halve D1 read round-trips)
 async function authenticateUser(request: Request, db: any): Promise<any | null> {
   const authHeader = request.headers.get('Authorization') || request.headers.get('authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
 
-  const token = authHeader.split(' ')[1];
-  const session = await db.prepare('SELECT * FROM sessions WHERE token = ? AND expires_at > ?').bind(token, Date.now()).first();
-  if (!session) return null;
+  const token = authHeader.slice(7).trim();
+  if (!token) return null;
 
-  const user = await db.prepare('SELECT * FROM users WHERE id = ?').bind(session.user_id).first();
+  const user = await db.prepare(`
+    SELECT u.id, u.email, u.name, u.role, u.avatar, u.target_exam, u.exam_date,
+           u.sound_enabled, u.streak_days, u.daily_goal, u.created_at
+    FROM sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.token = ? AND s.expires_at > ?
+  `).bind(token, Date.now()).first();
+
   if (!user) return null;
 
   return {
-    ...user,
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    avatar: user.avatar,
     soundEnabled: Boolean(user.sound_enabled),
     targetExam: user.target_exam,
     examDate: user.exam_date,
     streakDays: user.streak_days,
     dailyGoal: user.daily_goal,
+    createdAt: user.created_at,
     sessionToken: token
   };
 }
@@ -704,12 +755,15 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
           const now = Date.now();
           const expiresAt = now + 30 * 86400000;
 
-          await env.DB.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').bind(
-            token,
-            row.id,
-            now,
-            expiresAt
-          ).run();
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?').bind(row.id, now),
+            env.DB.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').bind(
+              token,
+              row.id,
+              now,
+              expiresAt
+            )
+          ]);
 
           const user = {
             id: row.id,
@@ -769,7 +823,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         const body: any = await request.json().catch(() => ({}));
         const { name, role, targetExam, examDate, soundEnabled, streakDays, dailyGoal } = body;
 
-        await env.DB.prepare(`
+        const updated = await env.DB.prepare(`
           UPDATE users SET 
             name = COALESCE(?, name),
             role = COALESCE(?, role),
@@ -779,6 +833,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             streak_days = COALESCE(?, streak_days),
             daily_goal = COALESCE(?, daily_goal)
           WHERE id = ?
+          RETURNING id, email, name, role, avatar, target_exam, exam_date, sound_enabled, streak_days, daily_goal
         `).bind(
           name !== undefined ? String(name).trim() : null,
           role !== undefined ? role : null,
@@ -788,9 +843,9 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
           streakDays !== undefined ? streakDays : null,
           dailyGoal !== undefined ? dailyGoal : null,
           user.id
-        ).run();
+        ).first();
 
-        const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+        if (!updated) return jsonResponse({ error: 'User not found' }, 404);
         return jsonResponse({
           user: {
             id: updated.id,
@@ -817,7 +872,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             description: r.description || '',
             icon: r.icon || '🎀',
             color: r.color || '#ff4d88',
-            settings: r.settings_json ? JSON.parse(r.settings_json) : {},
+            settings: safeJsonParse(r.settings_json, {}),
             createdAt: r.created_at,
             updatedAt: r.updated_at
           }));
@@ -883,47 +938,45 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         }
 
         const now = Date.now();
-        // Count cards to merge
-        const countRow = await env.DB.prepare('SELECT COUNT(*) as cnt FROM cards WHERE deck_id = ? AND user_id = ?').bind(sourceDeckId, user.id).first();
-        const count = countRow?.cnt || 0;
+        let count = 0;
 
-        // If tagging requested, update tags
         if (tagMergedCards) {
           const cleanName = String(sourceDeck.name).replace(/[^a-zA-Z0-9_\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff-]/g, '').slice(0, 24);
           const tagName = cleanName ? `from-${cleanName}` : 'merged-deck';
-          
+
           const { results = [] } = await env.DB.prepare('SELECT id, tags_json FROM cards WHERE deck_id = ? AND user_id = ?').bind(sourceDeckId, user.id).all();
-          for (const c of results) {
-            let tags: string[] = [];
-            try { tags = c.tags_json ? JSON.parse(c.tags_json) : []; } catch {}
+          count = results.length;
+          const updateCardStmt = env.DB.prepare('UPDATE cards SET deck_id = ?, tags_json = ? WHERE id = ? AND user_id = ?');
+          const statements = results.map((c: any) => {
+            const tags = safeJsonParse<string[]>(c.tags_json, []);
             if (!tags.includes(tagName)) tags.push(tagName);
-            await env.DB.prepare('UPDATE cards SET deck_id = ?, tags_json = ?, updated_at = ? WHERE id = ?').bind(
-              targetDeckId,
-              JSON.stringify(tags),
-              now,
-              c.id
-            ).run();
+            return updateCardStmt.bind(targetDeckId, JSON.stringify(tags), c.id, user.id);
+          });
+          for (let i = 0; i < statements.length; i += 100) {
+            await env.DB.batch(statements.slice(i, i + 100));
           }
         } else {
-          await env.DB.prepare('UPDATE cards SET deck_id = ?, updated_at = ? WHERE deck_id = ? AND user_id = ?').bind(
+          const countRow = await env.DB.prepare('SELECT COUNT(*) as cnt FROM cards WHERE deck_id = ? AND user_id = ?').bind(sourceDeckId, user.id).first();
+          count = Number(countRow?.cnt || 0);
+          await env.DB.prepare('UPDATE cards SET deck_id = ? WHERE deck_id = ? AND user_id = ?').bind(
             targetDeckId,
-            now,
             sourceDeckId,
             user.id
           ).run();
         }
 
         // Media follows the cards, so deleting the source deck below does not delete their images/audio.
-        await env.DB.prepare('UPDATE media SET deck_id = ? WHERE user_id = ? AND deck_id = ?').bind(targetDeckId, user.id, sourceDeckId).run();
-
-        // Update target deck timestamp
-        await env.DB.prepare('UPDATE decks SET updated_at = ? WHERE id = ? AND user_id = ?').bind(now, targetDeckId, user.id).run();
-
-        // Optionally delete source deck
+        const finalizeStatements = [
+          env.DB.prepare('UPDATE media SET deck_id = ? WHERE user_id = ? AND deck_id = ?').bind(targetDeckId, user.id, sourceDeckId),
+          env.DB.prepare('UPDATE decks SET updated_at = ? WHERE id = ? AND user_id = ?').bind(now, targetDeckId, user.id),
+        ];
         if (deleteSourceDeck) {
-          await env.DB.prepare('DELETE FROM decks WHERE id = ? AND user_id = ?').bind(sourceDeckId, user.id).run();
-          await env.DB.prepare('DELETE FROM drafts WHERE deck_id = ? AND user_id = ?').bind(sourceDeckId, user.id).run();
+          finalizeStatements.push(
+            env.DB.prepare('DELETE FROM decks WHERE id = ? AND user_id = ?').bind(sourceDeckId, user.id),
+            env.DB.prepare('DELETE FROM drafts WHERE deck_id = ? AND user_id = ?').bind(sourceDeckId, user.id),
+          );
         }
+        await env.DB.batch(finalizeStatements);
 
         return jsonResponse({
           success: true,
@@ -941,7 +994,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
           const { name, description, icon, color, settings } = body;
           const now = Date.now();
 
-          await env.DB.prepare(`
+          const row = await env.DB.prepare(`
             UPDATE decks SET
               name = COALESCE(?, name),
               description = COALESCE(?, description),
@@ -950,6 +1003,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
               settings_json = COALESCE(?, settings_json),
               updated_at = ?
             WHERE id = ? AND user_id = ?
+            RETURNING *
           `).bind(
             name !== undefined ? name : null,
             description !== undefined ? description : null,
@@ -959,9 +1013,8 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             now,
             deckId,
             user.id
-          ).run();
+          ).first();
 
-          const row = await env.DB.prepare('SELECT * FROM decks WHERE id = ? AND user_id = ?').bind(deckId, user.id).first();
           if (!row) return jsonResponse({ error: 'Deck not found' }, 404);
 
           return jsonResponse({
@@ -970,7 +1023,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             description: row.description,
             icon: row.icon,
             color: row.color,
-            settings: row.settings_json ? JSON.parse(row.settings_json) : {},
+            settings: safeJsonParse(row.settings_json, {}),
             createdAt: row.created_at,
             updatedAt: row.updated_at
           });
@@ -978,8 +1031,11 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
 
         if (request.method === 'DELETE') {
           await deleteMedia(env, user.id, deckId);
-          await env.DB.prepare('DELETE FROM cards WHERE deck_id = ? AND user_id = ?').bind(deckId, user.id).run();
-          await env.DB.prepare('DELETE FROM decks WHERE id = ? AND user_id = ?').bind(deckId, user.id).run();
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM cards WHERE deck_id = ? AND user_id = ?').bind(deckId, user.id),
+            env.DB.prepare('DELETE FROM drafts WHERE deck_id = ? AND user_id = ?').bind(deckId, user.id),
+            env.DB.prepare('DELETE FROM decks WHERE id = ? AND user_id = ?').bind(deckId, user.id),
+          ]);
           return jsonResponse({ success: true, message: 'Deck deleted' });
         }
       }
@@ -1001,7 +1057,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             back: r.back,
             frontImage: r.front_image || null,
             backImage: r.back_image || null,
-            tags: r.tags_json ? JSON.parse(r.tags_json) : [],
+            tags: safeJsonParse(r.tags_json, []),
             due: r.due,
             interval: r.interval,
             easeFactor: r.ease_factor,
@@ -1009,7 +1065,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             lapses: r.lapses,
             state: r.state,
             stepIndex: r.step_index,
-            medicalMeta: r.medical_meta_json ? JSON.parse(r.medical_meta_json) : {},
+            medicalMeta: safeJsonParse(r.medical_meta_json, {}),
             flagged: Boolean(r.flagged)
           }));
           return jsonResponse(cards);
@@ -1031,35 +1087,36 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
           const cardId = id || `card_${Date.now()}_${bytesToHex(randomBytes)}`;
           const now = Date.now();
 
-          await env.DB.prepare(`
-            INSERT INTO cards (
-              id, user_id, deck_id, type, front, back, front_image, back_image, tags_json,
-              due, interval, ease_factor, repetitions, lapses, state, step_index,
-              medical_meta_json, flagged, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).bind(
-            cardId,
-            user.id,
-            deckId,
-            type || 'basic',
-            front || '',
-            back || '',
-            frontImage || null,
-            backImage || null,
-            JSON.stringify(tags || []),
-            due !== undefined ? due : now,
-            interval || 0,
-            easeFactor || 2.5,
-            repetitions || 0,
-            lapses || 0,
-            state || 'new',
-            stepIndex || 0,
-            JSON.stringify(medicalMeta || {}),
-            flagged ? 1 : 0,
-            now
-          ).run();
-
-          await env.DB.prepare('UPDATE decks SET updated_at = ? WHERE id = ?').bind(now, deckId).run();
+          await env.DB.batch([
+            env.DB.prepare(`
+              INSERT INTO cards (
+                id, user_id, deck_id, type, front, back, front_image, back_image, tags_json,
+                due, interval, ease_factor, repetitions, lapses, state, step_index,
+                medical_meta_json, flagged, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(
+              cardId,
+              user.id,
+              deckId,
+              type || 'basic',
+              front || '',
+              back || '',
+              frontImage || null,
+              backImage || null,
+              JSON.stringify(tags || []),
+              due !== undefined ? due : now,
+              interval || 0,
+              easeFactor || 2.5,
+              repetitions || 0,
+              lapses || 0,
+              state || 'new',
+              stepIndex || 0,
+              JSON.stringify(medicalMeta || {}),
+              flagged ? 1 : 0,
+              now
+            ),
+            env.DB.prepare('UPDATE decks SET updated_at = ? WHERE id = ? AND user_id = ?').bind(now, deckId, user.id)
+          ]);
 
           return jsonResponse({
             id: cardId,
@@ -1092,19 +1149,40 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         }
 
         const now = Date.now();
-        const statements = [];
+        const statements: any[] = [];
+        const touchedDecks = new Set<string>();
+        const upsertStmt = env.DB.prepare(`
+          INSERT INTO cards (
+            id, user_id, deck_id, type, front, back, front_image, back_image, tags_json,
+            due, interval, ease_factor, repetitions, lapses, state, step_index,
+            medical_meta_json, flagged, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            deck_id = excluded.deck_id,
+            type = excluded.type,
+            front = excluded.front,
+            back = excluded.back,
+            front_image = excluded.front_image,
+            back_image = excluded.back_image,
+            tags_json = excluded.tags_json,
+            due = excluded.due,
+            interval = excluded.interval,
+            ease_factor = excluded.ease_factor,
+            repetitions = excluded.repetitions,
+            lapses = excluded.lapses,
+            state = excluded.state,
+            step_index = excluded.step_index,
+            medical_meta_json = excluded.medical_meta_json,
+            flagged = excluded.flagged
+          WHERE cards.user_id = excluded.user_id
+        `);
 
         for (const card of cardsToInsert) {
           if (!card.deckId || (!card.front && !card.frontImage && !card.back && !card.backImage)) continue;
-          const cardId = card.id || `c_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+          const cardId = card.id || `c_${Date.now()}_${bytesToHex(crypto.getRandomValues(new Uint8Array(3)))}`;
+          touchedDecks.add(card.deckId);
           statements.push(
-            env.DB.prepare(`
-              INSERT OR REPLACE INTO cards (
-                id, user_id, deck_id, type, front, back, front_image, back_image, tags_json,
-                due, interval, ease_factor, repetitions, lapses, state, step_index,
-                medical_meta_json, flagged, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).bind(
+            upsertStmt.bind(
               cardId,
               user.id,
               card.deckId,
@@ -1128,11 +1206,15 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
           );
         }
 
-        if (statements.length > 0) {
-          await env.DB.batch(statements);
+        const insertedCount = statements.length;
+        for (const deckId of touchedDecks) {
+          statements.push(env.DB.prepare('UPDATE decks SET updated_at = ? WHERE id = ? AND user_id = ?').bind(now, deckId, user.id));
+        }
+        for (let i = 0; i < statements.length; i += 100) {
+          await env.DB.batch(statements.slice(i, i + 100));
         }
 
-        return jsonResponse({ success: true, count: statements.length }, 201);
+        return jsonResponse({ success: true, count: insertedCount }, 201);
       }
 
       // --- 8. CARDS UPDATE & DELETE ---
@@ -1147,7 +1229,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             medicalMeta, flagged
           } = body;
 
-          await env.DB.prepare(`
+          const r = await env.DB.prepare(`
             UPDATE cards SET
               deck_id = COALESCE(?, deck_id),
               type = COALESCE(?, type),
@@ -1166,6 +1248,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
               medical_meta_json = COALESCE(?, medical_meta_json),
               flagged = COALESCE(?, flagged)
             WHERE id = ? AND user_id = ?
+            RETURNING *
           `).bind(
             deckId !== undefined ? deckId : null,
             type !== undefined ? type : null,
@@ -1185,9 +1268,8 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             flagged !== undefined ? (flagged ? 1 : 0) : null,
             cardId,
             user.id
-          ).run();
+          ).first();
 
-          const r = await env.DB.prepare('SELECT * FROM cards WHERE id = ? AND user_id = ?').bind(cardId, user.id).first();
           if (!r) return jsonResponse({ error: 'Card not found' }, 404);
 
           return jsonResponse({
@@ -1198,7 +1280,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             back: r.back,
             frontImage: r.front_image,
             backImage: r.back_image,
-            tags: r.tags_json ? JSON.parse(r.tags_json) : [],
+            tags: safeJsonParse(r.tags_json, []),
             due: r.due,
             interval: r.interval,
             easeFactor: r.ease_factor,
@@ -1206,7 +1288,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
             lapses: r.lapses,
             state: r.state,
             stepIndex: r.step_index,
-            medicalMeta: r.medical_meta_json ? JSON.parse(r.medical_meta_json) : {},
+            medicalMeta: safeJsonParse(r.medical_meta_json, {}),
             flagged: Boolean(r.flagged)
           });
         }
@@ -1263,8 +1345,8 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
       // --- 10. DRAFTS ---
       if (url.pathname === '/api/drafts') {
         if (request.method === 'GET') {
-          const { results = [] } = await env.DB.prepare('SELECT * FROM drafts WHERE user_id = ?').bind(user.id).all();
-          const drafts = results.map((r: any) => JSON.parse(r.data_json));
+          const { results = [] } = await env.DB.prepare('SELECT data_json FROM drafts WHERE user_id = ?').bind(user.id).all();
+          const drafts = results.map((r: any) => safeJsonParse(r.data_json, null)).filter(Boolean);
           return jsonResponse(drafts);
         }
 

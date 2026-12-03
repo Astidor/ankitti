@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo } from 'react';
 import { 
   Layers, 
   Search, 
@@ -18,29 +18,34 @@ import { Deck, Card, UserAccount, ReviewLog, DeckStats } from './types/anki';
 import { storage } from './services/storage';
 import { api } from './services/api';
 import { sounds } from './services/audio';
-import { ImportResult } from './services/ankiImporter';
+import type { ImportResult } from './services/ankiImporter';
+import type { StudyFilterMode } from './components/study/StudySession';
 
 import { LandingPage } from './components/landing/LandingPage';
-import { DeckList, deckColour } from './components/decks/DeckList';
-import { DeckModal } from './components/decks/DeckModal';
-import { MergeDeckModal } from './components/decks/MergeDeckModal';
-import { StudySession, StudyFilterMode } from './components/study/StudySession';
-import { CardEditorModal } from './components/cardEditor/CardEditorModal';
-import { AnkiImportModal } from './components/ankiImport/AnkiImportModal';
-import { StatsModal } from './components/stats/StatsModal';
 import { DEFAULT_DECK_SETTINGS } from './services/scheduler';
-import { AccountModal } from './components/account/AccountModal';
-import { AuthModal } from './components/auth/AuthModal';
-import { AiDeckModal } from './components/ai/AiDeckModal';
-import { CardBrowser } from './components/browser/CardBrowser';
-import { PomodoroWidget } from './components/common/PomodoroWidget';
 import { KittyBow, KittyAvatar } from './components/common/KittyIllustrations';
 import { CreateButton, CreateSheet } from './components/studio/Menus';
 import './components/studio/studio.css';
-import { PwaInstallModal } from './components/common/PwaInstallModal';
-import { FeedbackButton } from './components/feedback/FeedbackButton';
 import { setThemePreference, useTheme } from './services/themePreference';
 import { isAndroidApp, saveFile } from './services/nativeApp';
+import { deckColour } from './theme';
+
+const DeckList = lazy(() => import('./components/decks/DeckList').then((m) => ({ default: m.DeckList })));
+const DeckModal = lazy(() => import('./components/decks/DeckModal').then((m) => ({ default: m.DeckModal })));
+const MergeDeckModal = lazy(() => import('./components/decks/MergeDeckModal').then((m) => ({ default: m.MergeDeckModal })));
+const StudySession = lazy(() => import('./components/study/StudySession').then((m) => ({ default: m.StudySession })));
+const CardEditorModal = lazy(() => import('./components/cardEditor/CardEditorModal').then((m) => ({ default: m.CardEditorModal })));
+const AnkiImportModal = lazy(() => import('./components/ankiImport/AnkiImportModal').then((m) => ({ default: m.AnkiImportModal })));
+const StatsModal = lazy(() => import('./components/stats/StatsModal').then((m) => ({ default: m.StatsModal })));
+const AccountModal = lazy(() => import('./components/account/AccountModal').then((m) => ({ default: m.AccountModal })));
+const AuthModal = lazy(() => import('./components/auth/AuthModal').then((m) => ({ default: m.AuthModal })));
+const AiDeckModal = lazy(() => import('./components/ai/AiDeckModal').then((m) => ({ default: m.AiDeckModal })));
+const CardBrowser = lazy(() => import('./components/browser/CardBrowser').then((m) => ({ default: m.CardBrowser })));
+const PomodoroWidget = lazy(() => import('./components/common/PomodoroWidget').then((m) => ({ default: m.PomodoroWidget })));
+const PwaInstallModal = lazy(() => import('./components/common/PwaInstallModal').then((m) => ({ default: m.PwaInstallModal })));
+const FeedbackButton = lazy(() => import('./components/feedback/FeedbackButton').then((m) => ({ default: m.FeedbackButton })));
+
+const EMPTY_STATS: DeckStats = { total: 0, newCount: 0, learnCount: 0, dueCount: 0, matureCount: 0, youngCount: 0 };
 
 export function App() {
   const [account, setAccount] = useState<UserAccount>(storage.getActiveAccount());
@@ -110,7 +115,6 @@ export function App() {
   const [showOnlineToast, setShowOnlineToast] = useState<boolean>(false);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState<boolean>(false);
-  const [isStandalone, setIsStandalone] = useState<boolean>(false);
 
   const { theme } = useTheme();
   const themeButton = (size: number) => (
@@ -146,14 +150,6 @@ export function App() {
 
   // Monitor connectivity & PWA install status
   useEffect(() => {
-    const checkStandalone = () => {
-      const isStandaloneMode = 
-        window.matchMedia('(display-mode: standalone)').matches || 
-        (navigator as any).standalone === true;
-      setIsStandalone(Boolean(isStandaloneMode));
-    };
-    checkStandalone();
-
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e);
@@ -161,16 +157,18 @@ export function App() {
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
 
-    const handleOnline = () => {
+    const handleOnline = async () => {
       setIsOnline(true);
       setShowOnlineToast(true);
       setTimeout(() => setShowOnlineToast(false), 4500);
 
       if (account.email) {
-        Promise.all([api.getDecks(), api.getCards()]).then(([remoteDecks, remoteCards]) => {
-          if (remoteDecks && remoteDecks.length > 0) setDecks(remoteDecks);
-          if (remoteCards && remoteCards.length > 0) setCards(remoteCards);
-        }).catch(() => {});
+        try {
+          const remoteDecks = await api.getDecks();
+          const remoteCards = await api.getCards();
+          if (remoteDecks) setDecks(remoteDecks);
+          if (remoteCards) setCards(remoteCards);
+        } catch {}
       }
     };
 
@@ -196,12 +194,14 @@ export function App() {
         if (user) {
           storage.setActiveAccount(user.id);
           setAccount(user);
-          const [remoteDecks, remoteCards] = await Promise.all([
-            api.getDecks(),
+          const remoteDecks = await api.getDecks();
+          const [remoteCards, remoteReviews] = await Promise.all([
             api.getCards(),
+            api.getReviews(),
           ]);
-          if (remoteDecks && remoteDecks.length > 0) setDecks(remoteDecks);
-          if (remoteCards && remoteCards.length > 0) setCards(remoteCards);
+          if (remoteDecks) setDecks(remoteDecks);
+          if (remoteCards) setCards(remoteCards);
+          if (remoteReviews && remoteReviews.length > 0) setReviewLogs(remoteReviews);
         }
       } catch (err) {
         console.warn('Session init error:', err);
@@ -210,21 +210,49 @@ export function App() {
     initUserSession();
   }, []);
 
-  // Track draft count for auto-save notifications
-  const [hasAnyDraft, setHasAnyDraft] = useState<boolean>(false);
-
-  const refreshDraftStatus = useCallback(() => {
-    const drafts = storage.getAllDrafts();
-    setHasAnyDraft(drafts.length > 0);
+  // Warm core study chunks during browser idle time so offline PWA study never hits a missing lazy chunk
+  useEffect(() => {
+    if (typeof window === 'undefined' || !navigator.onLine) return;
+    const warm = () => {
+      import('./components/decks/DeckList').catch(() => {});
+      import('./components/study/StudySession').catch(() => {});
+      import('./components/cardEditor/CardEditorModal').catch(() => {});
+      import('./components/browser/CardBrowser').catch(() => {});
+      import('./components/stats/StatsModal').catch(() => {});
+    };
+    const w = window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warm, { timeout: 3000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warm, 1500);
+    return () => window.clearTimeout(timer);
   }, []);
 
-  useEffect(() => {
-    refreshDraftStatus();
-  }, [refreshDraftStatus, isCardEditorOpen]);
+  // Track draft deck IDs once instead of parsing localStorage per deck on every render
+  const [draftDeckIds, setDraftDeckIds] = useState<Set<string>>(() => {
+    const set = new Set<string>();
+    for (const d of storage.getAllDrafts()) set.add(d.deckId);
+    return set;
+  });
+  const hasAnyDraft = draftDeckIds.size > 0;
+
+  const refreshDraftStatus = useCallback(() => {
+    const set = new Set<string>();
+    for (const d of storage.getAllDrafts()) set.add(d.deckId);
+    setDraftDeckIds(set);
+  }, []);
 
   useEffect(() => {
     sounds.enabled = soundEnabled;
   }, [soundEnabled]);
+
+  const handleOpenNewCard = useCallback((deck?: Deck) => {
+    sounds.playClick();
+    setEditingCard(null);
+    setTargetDeckForCard(deck || decks[0] || null);
+    setIsCardEditorOpen(true);
+  }, [decks]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -249,7 +277,7 @@ export function App() {
 
     window.addEventListener('keydown', handleGlobalKeys);
     return () => window.removeEventListener('keydown', handleGlobalKeys);
-  }, [decks]);
+  }, [handleOpenNewCard]);
 
   const reloadData = async () => {
     const acc = storage.getActiveAccount();
@@ -285,12 +313,15 @@ export function App() {
     setIsAuthModalOpen(false);
     setViewMode('app');
     try {
-      const [remoteDecks, remoteCards] = await Promise.all([
-        api.getDecks(),
+      const remoteDecks = await api.getDecks();
+      const [remoteCards, remoteReviews] = await Promise.all([
         api.getCards(),
+        api.getReviews(),
       ]);
       setDecks(remoteDecks);
       setCards(remoteCards);
+      setReviewLogs(remoteReviews.length > 0 ? remoteReviews : storage.getReviewLogs());
+      refreshDraftStatus();
       sounds.playRating(4);
     } catch (err) {
       console.warn('Post-login sync error:', err);
@@ -320,65 +351,60 @@ export function App() {
   };
 
   const handleAiDeckCreated = async (deck: Deck, newCards: Card[]) => {
-    try {
-      const exists = decks.some(d => d.id === deck.id);
-      if (!exists) {
-        await api.createDeck(deck);
-      }
-      for (const card of newCards) {
-        await api.createCard(card);
-      }
-    } catch (err) {
-      console.warn('AI deck cloud sync error (preserved locally):', err);
+    const exists = decks.some(d => d.id === deck.id);
+    if (!exists) {
+      setDecks(prev => [deck, ...prev]);
     }
-    setDecks(storage.getDecks());
-    setCards(storage.getCards());
+    setCards(prev => [...newCards, ...prev]);
     setIsAiDeckModalOpen(false);
     setAiDeckTargetDeck(null);
     sounds.playRating(4);
+
+    try {
+      if (!exists) {
+        await api.createDeck(deck);
+      }
+      await api.bulkCreateCards(newCards);
+    } catch (err) {
+      console.warn('AI deck cloud sync error (preserved locally):', err);
+    }
   };
 
   const handleSaveCard = async (card: Card) => {
+    const exists = cards.some(c => c.id === card.id);
+    setCards(prev => (exists ? prev.map(c => (c.id === card.id ? card : c)) : [card, ...prev]));
     try {
-      const exists = cards.some(c => c.id === card.id);
       if (exists) {
         await api.updateCard(card);
       } else {
         await api.createCard(card);
       }
-    } catch (err) {
+    } catch {
       storage.saveCard(card);
     }
-    setCards(storage.getCards());
     refreshDraftStatus();
   };
 
   const handleDeleteCard = async (cardId: string) => {
+    setCards(prev => prev.filter(c => c.id !== cardId));
     try {
       await api.deleteCard(cardId);
     } catch {
       storage.deleteCard(cardId);
     }
-    setCards(storage.getCards());
     refreshDraftStatus();
   };
 
-  const handleEditCard = (card: Card) => {
+  const handleEditCard = useCallback((card: Card) => {
     setEditingCard(card);
     setTargetDeckForCard(decks.find(d => d.id === card.deckId) || null);
     setIsCardEditorOpen(true);
-  };
-
-  const handleOpenNewCard = (deck?: Deck) => {
-    sounds.playClick();
-    setEditingCard(null);
-    setTargetDeckForCard(deck || decks[0] || null);
-    setIsCardEditorOpen(true);
-  };
+  }, [decks]);
 
   const handleSaveDeck = async (deck: Deck) => {
+    const exists = decks.some(d => d.id === deck.id);
+    setDecks(prev => (exists ? prev.map(d => (d.id === deck.id ? deck : d)) : [deck, ...prev]));
     try {
-      const exists = decks.some(d => d.id === deck.id);
       if (exists) {
         await api.updateDeck(deck);
       } else {
@@ -387,22 +413,22 @@ export function App() {
     } catch {
       storage.saveDeck(deck);
     }
-    setDecks(storage.getDecks());
   };
 
   const handleDeleteDeck = async (deckId: string) => {
     if (confirm('Are you sure you want to delete this deck and all its flashcards?')) {
+      setDecks(prev => prev.filter(d => d.id !== deckId));
+      setCards(prev => prev.filter(c => c.deckId !== deckId));
+      if (activeStudyDeck?.id === deckId) {
+        setActiveStudyDeck(null);
+      }
+      sounds.playClick();
       try {
         await api.deleteDeck(deckId);
       } catch {
         storage.deleteDeck(deckId);
       }
-      setDecks(storage.getDecks());
-      setCards(storage.getCards());
-      if (activeStudyDeck?.id === deckId) {
-        setActiveStudyDeck(null);
-      }
-      sounds.playClick();
+      refreshDraftStatus();
     }
   };
 
@@ -466,13 +492,13 @@ export function App() {
     }
   };
 
-  const handleUpdateCardAfterReview = (updatedCard: Card, rating: 1 | 2 | 3 | 4) => {
+  const handleUpdateCardAfterReview = useCallback((updatedCard: Card, rating: 1 | 2 | 3 | 4) => {
     storage.saveCard(updatedCard);
     api.updateCard(updatedCard).catch(e => console.warn(e));
-    setCards(storage.getCards());
+    setCards(prev => prev.map(c => (c.id === updatedCard.id ? updatedCard : c)));
 
     const log: ReviewLog = {
-      id: `rev_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       cardId: updatedCard.id,
       deckId: updatedCard.deckId,
       rating,
@@ -486,9 +512,9 @@ export function App() {
 
     storage.logReview(log);
     api.logReview(updatedCard.id, rating, updatedCard.state, updatedCard.interval, 0).catch(e => console.warn(e));
-    setReviewLogs(storage.getReviewLogs());
+    setReviewLogs(prev => [...prev, log]);
     setAccount(storage.getActiveAccount());
-  };
+  }, []);
 
   const handleImportComplete = async (result: ImportResult, targetDeckId?: string) => {
     const cardsToImport = targetDeckId
@@ -525,48 +551,49 @@ export function App() {
     }
   };
 
-  const getDeckStats = useCallback((deckId: string): DeckStats => {
-    const deckCards = cards.filter(c => c.deckId === deckId);
+  // Single O(N) pass over cards to compute stats for all decks
+  const deckStatsMap = useMemo(() => {
+    const map = new Map<string, DeckStats>();
     const now = Date.now();
-
-    let newCount = 0;
-    let learnCount = 0;
-    let dueCount = 0;
-    let matureCount = 0;
-    let youngCount = 0;
-
-    for (const card of deckCards) {
+    for (const card of cards) {
+      let s = map.get(card.deckId);
+      if (!s) {
+        s = { total: 0, newCount: 0, learnCount: 0, dueCount: 0, matureCount: 0, youngCount: 0 };
+        map.set(card.deckId, s);
+      }
+      s.total++;
       if (card.suspended) continue;
       if (card.state === 'new') {
-        newCount++;
+        s.newCount++;
       } else if (card.state === 'learning' || card.state === 'relearning') {
-        learnCount++;
+        s.learnCount++;
       } else if (card.due <= now) {
-        dueCount++;
+        s.dueCount++;
       }
-
       if (card.state === 'review') {
-        if (card.interval >= 21) {
-          matureCount++;
-        } else {
-          youngCount++;
-        }
+        if (card.interval >= 21) s.matureCount++;
+        else s.youngCount++;
       }
     }
-
-    return {
-      total: deckCards.length,
-      newCount,
-      learnCount,
-      dueCount,
-      matureCount,
-      youngCount,
-    };
+    return map;
   }, [cards]);
 
-  const hasDraftForDeck = (deckId: string): boolean => {
-    return !!storage.getDraft(deckId);
-  };
+  const getDeckStats = useCallback((deckId: string): DeckStats => {
+    return deckStatsMap.get(deckId) ?? EMPTY_STATS;
+  }, [deckStatsMap]);
+
+  const totalDueToday = useMemo(() => {
+    let sum = 0;
+    for (const d of decks) {
+      const st = deckStatsMap.get(d.id);
+      if (st) sum += st.newCount + st.learnCount + st.dueCount;
+    }
+    return sum;
+  }, [decks, deckStatsMap]);
+
+  const hasDraftForDeck = useCallback((deckId: string): boolean => {
+    return draftDeckIds.has(deckId);
+  }, [draftDeckIds]);
 
   // If in Landing Page mode, render LandingPage
   if (viewMode === 'landing') {
@@ -609,52 +636,62 @@ export function App() {
           </div>
         )}
 
-        <AnkiImportModal
-          isOpen={isImportModalOpen}
-          decks={decks}
-          onClose={() => setIsImportModalOpen(false)}
-          onImportComplete={handleImportComplete}
-        />
+        {isImportModalOpen && (
+          <Suspense fallback={null}>
+            <AnkiImportModal
+              isOpen={isImportModalOpen}
+              decks={decks}
+              onClose={() => setIsImportModalOpen(false)}
+              onImportComplete={handleImportComplete}
+            />
+          </Suspense>
+        )}
 
-        <AuthModal
-          isOpen={isAuthModalOpen}
-          initialMode={authModalMode}
-          onClose={() => setIsAuthModalOpen(false)}
-          onSuccess={handleAuthSuccess}
-        />
+        {isAuthModalOpen && (
+          <Suspense fallback={null}>
+            <AuthModal
+              isOpen={isAuthModalOpen}
+              initialMode={authModalMode}
+              onClose={() => setIsAuthModalOpen(false)}
+              onSuccess={handleAuthSuccess}
+            />
+          </Suspense>
+        )}
 
-        <AiDeckModal
-          isOpen={isAiDeckModalOpen}
-          decks={decks}
-          initialDeckId={aiDeckTargetDeck?.id || null}
-          onClose={() => {
-            setIsAiDeckModalOpen(false);
-            setAiDeckTargetDeck(null);
-          }}
-          onDeckCreated={handleAiDeckCreated}
-          onNeedSignIn={() => {
-            setIsAiDeckModalOpen(false);
-            setAuthModalMode('signup');
-            setIsAuthModalOpen(true);
-          }}
-        />
+        {isAiDeckModalOpen && (
+          <Suspense fallback={null}>
+            <AiDeckModal
+              isOpen={isAiDeckModalOpen}
+              decks={decks}
+              initialDeckId={aiDeckTargetDeck?.id || null}
+              onClose={() => {
+                setIsAiDeckModalOpen(false);
+                setAiDeckTargetDeck(null);
+              }}
+              onDeckCreated={handleAiDeckCreated}
+              onNeedSignIn={() => {
+                setIsAiDeckModalOpen(false);
+                setAuthModalMode('signup');
+                setIsAuthModalOpen(true);
+              }}
+            />
+          </Suspense>
+        )}
 
-        <PwaInstallModal
-          isOpen={isInstallModalOpen}
-          onClose={() => setIsInstallModalOpen(false)}
-          installPrompt={installPrompt}
-          onInstallSuccess={() => setIsStandalone(true)}
-        />
+        {isInstallModalOpen && (
+          <Suspense fallback={null}>
+            <PwaInstallModal
+              isOpen={isInstallModalOpen}
+              onClose={() => setIsInstallModalOpen(false)}
+              installPrompt={installPrompt}
+            />
+          </Suspense>
+        )}
       </>
     );
   }
 
   // ── Studio: sidebar on desktop, top bar and bottom dock on phones ──
-  const totalDueToday = decks.reduce((sum, d) => {
-    const st = getDeckStats(d.id);
-    return sum + st.newCount + st.learnCount + st.dueCount;
-  }, 0);
-
   const goTab = (tab: 'decks' | 'browser' | 'stats') => {
     sounds.playClick();
     setActiveStudyDeck(null);
@@ -709,7 +746,9 @@ export function App() {
         </nav>
 
         {isPomodoroOpen && (
-          <PomodoroWidget isOpen={true} isInline={true} />
+          <Suspense fallback={null}>
+            <PomodoroWidget isOpen={true} isInline={true} />
+          </Suspense>
         )}
 
         <div className="st-side-foot">
@@ -801,70 +840,76 @@ export function App() {
         )}
 
         <main className="st-canvas">
-          {activeStudyDeck ? (
-            <StudySession
-              deck={activeStudyDeck}
-              cards={cards.filter(c => c.deckId === activeStudyDeck.id)}
-              initialFilterMode={studyMode}
-              initialMode={studyMode}
-              onBack={() => setActiveStudyDeck(null)}
-              onUpdateCard={handleUpdateCardAfterReview}
-              onEditCard={handleEditCard}
-            />
-          ) : (
-            <>
-              {currentTab === 'decks' && (
-                <DeckList
-                  decks={decks}
-                  getDeckStats={getDeckStats}
-                  hasDraftForDeck={hasDraftForDeck}
-                  onStudyDeck={(deck, mode = 'due') => {
-                    setActiveStudyDeck(deck);
-                    setStudyMode(mode);
-                  }}
-                  onAddCardToDeck={(deck) => handleOpenNewCard(deck)}
-                  onEditDeck={(deck) => { setEditingDeck(deck); setIsDeckModalOpen(true); }}
-                  onDeleteDeck={handleDeleteDeck}
-                  onExportDeck={handleExportDeck}
-                  onCreateDeck={() => { setEditingDeck(null); setIsDeckModalOpen(true); }}
-                  onOpenImport={() => setIsImportModalOpen(true)}
-                  onOpenAiDeck={(deck) => handleOpenAiDeck(deck)}
-                  onMergeDeck={handleOpenMergeDeck}
-                />
-              )}
+          <Suspense fallback={<div className="st-center" style={{ padding: '48px 0' }}><span className="st-spinner" aria-label="Loading" /></div>}>
+            {activeStudyDeck ? (
+              <StudySession
+                deck={activeStudyDeck}
+                cards={cards.filter(c => c.deckId === activeStudyDeck.id)}
+                initialFilterMode={studyMode}
+                initialMode={studyMode}
+                onBack={() => setActiveStudyDeck(null)}
+                onUpdateCard={handleUpdateCardAfterReview}
+                onEditCard={handleEditCard}
+              />
+            ) : (
+              <>
+                {currentTab === 'decks' && (
+                  <DeckList
+                    decks={decks}
+                    getDeckStats={getDeckStats}
+                    hasDraftForDeck={hasDraftForDeck}
+                    onStudyDeck={(deck, mode = 'due') => {
+                      setActiveStudyDeck(deck);
+                      setStudyMode(mode);
+                    }}
+                    onAddCardToDeck={(deck) => handleOpenNewCard(deck)}
+                    onEditDeck={(deck) => { setEditingDeck(deck); setIsDeckModalOpen(true); }}
+                    onDeleteDeck={handleDeleteDeck}
+                    onExportDeck={handleExportDeck}
+                    onCreateDeck={() => { setEditingDeck(null); setIsDeckModalOpen(true); }}
+                    onOpenImport={() => setIsImportModalOpen(true)}
+                    onOpenAiDeck={(deck) => handleOpenAiDeck(deck)}
+                    onMergeDeck={handleOpenMergeDeck}
+                  />
+                )}
 
-              {currentTab === 'browser' && (
-                <CardBrowser
-                  decks={decks}
-                  cards={cards}
-                  onEditCard={handleEditCard}
-                  onDeleteCard={handleDeleteCard}
-                  onNewCard={() => handleOpenNewCard()}
-                />
-              )}
-
-              {currentTab === 'stats' && (
-                <div className="max-w-4xl mx-auto">
-                  <StatsModal
-                    isOpen={true}
-                    isInline={true}
-                    account={account}
+                {currentTab === 'browser' && (
+                  <CardBrowser
                     decks={decks}
                     cards={cards}
-                    reviewLogs={reviewLogs}
-                    onClose={() => setCurrentTab('decks')}
+                    onEditCard={handleEditCard}
+                    onDeleteCard={handleDeleteCard}
+                    onNewCard={() => handleOpenNewCard()}
                   />
-                </div>
-              )}
-            </>
-          )}
+                )}
+
+                {currentTab === 'stats' && (
+                  <div className="max-w-4xl mx-auto">
+                    <StatsModal
+                      isOpen={true}
+                      isInline={true}
+                      account={account}
+                      decks={decks}
+                      cards={cards}
+                      reviewLogs={reviewLogs}
+                      onClose={() => setCurrentTab('decks')}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </Suspense>
         </main>
       </div>
 
       {/* Floating focus timer on phones */}
-      <div className="md:hidden">
-        <PomodoroWidget isOpen={isPomodoroOpen} onClose={() => setIsPomodoroOpen(false)} />
-      </div>
+      {isPomodoroOpen && (
+        <div className="md:hidden">
+          <Suspense fallback={null}>
+            <PomodoroWidget isOpen={isPomodoroOpen} onClose={() => setIsPomodoroOpen(false)} />
+          </Suspense>
+        </div>
+      )}
 
       {!activeStudyDeck && (
         <nav className="st-dock" aria-label="Main">
@@ -891,94 +936,127 @@ export function App() {
       <CreateSheet open={isCreateSheetOpen} onClose={() => setIsCreateSheetOpen(false)} actions={createActions} />
 
       {/* Signed-in only (the endpoint needs an account), and kept out of the way while studying. */}
-      {account.email && !activeStudyDeck && <FeedbackButton page={currentTab} />}
-
-      {/* Global Modals */}
-      {(targetDeckForCard || decks[0]) && (
-        <CardEditorModal
-          isOpen={isCardEditorOpen}
-          editingCard={editingCard}
-          deck={targetDeckForCard || decks[0]}
-          decks={decks}
-          onClose={() => setIsCardEditorOpen(false)}
-          onSaveCard={handleSaveCard}
-        />
+      {account.email && !activeStudyDeck && (
+        <Suspense fallback={null}>
+          <FeedbackButton page={currentTab} />
+        </Suspense>
       )}
 
-      <DeckModal
-        isOpen={isDeckModalOpen}
-        editingDeck={editingDeck}
-        displayColour={editingDeck ? deckColour(editingDeck, Math.max(0, decks.findIndex((d) => d.id === editingDeck.id))) : undefined}
-        onClose={() => setIsDeckModalOpen(false)}
-        onSaveDeck={handleSaveDeck}
-      />
+      {/* Global Modals */}
+      {isCardEditorOpen && (targetDeckForCard || decks[0]) && (
+        <Suspense fallback={null}>
+          <CardEditorModal
+            isOpen={isCardEditorOpen}
+            editingCard={editingCard}
+            deck={targetDeckForCard || decks[0]}
+            decks={decks}
+            onClose={() => setIsCardEditorOpen(false)}
+            onSaveCard={handleSaveCard}
+          />
+        </Suspense>
+      )}
 
-      <MergeDeckModal
-        isOpen={isMergeModalOpen}
-        decks={decks}
-        initialSourceDeck={mergeSourceDeck}
-        getDeckCardCount={(deckId) => cards.filter(c => c.deckId === deckId).length}
-        onClose={() => setIsMergeModalOpen(false)}
-        onMergeDecks={handleMergeDecks}
-      />
+      {isDeckModalOpen && (
+        <Suspense fallback={null}>
+          <DeckModal
+            isOpen={isDeckModalOpen}
+            editingDeck={editingDeck}
+            displayColour={editingDeck ? deckColour(editingDeck, Math.max(0, decks.findIndex((d) => d.id === editingDeck.id))) : undefined}
+            onClose={() => setIsDeckModalOpen(false)}
+            onSaveDeck={handleSaveDeck}
+          />
+        </Suspense>
+      )}
 
-      <AnkiImportModal
-        isOpen={isImportModalOpen}
-        decks={decks}
-        onClose={() => setIsImportModalOpen(false)}
-        onImportComplete={handleImportComplete}
-      />
+      {isMergeModalOpen && (
+        <Suspense fallback={null}>
+          <MergeDeckModal
+            isOpen={isMergeModalOpen}
+            decks={decks}
+            initialSourceDeck={mergeSourceDeck}
+            getDeckCardCount={(deckId) => getDeckStats(deckId).total}
+            onClose={() => setIsMergeModalOpen(false)}
+            onMergeDecks={handleMergeDecks}
+          />
+        </Suspense>
+      )}
 
-      <AccountModal
-        isOpen={isAccountModalOpen}
-        currentAccount={account}
-        onClose={() => setIsAccountModalOpen(false)}
-        onAccountChange={(acc) => {
-          setAccount(acc);
-          reloadData();
-        }}
-        onResetData={() => {
-          localStorage.clear();
-          window.location.reload();
-        }}
-        onOpenAuth={(mode) => {
-          setIsAccountModalOpen(false);
-          setAuthModalMode(mode);
-          setIsAuthModalOpen(true);
-        }}
-        onLogout={handleLogout}
-        onOpenInstall={isAndroidApp() ? undefined : () => setIsInstallModalOpen(true)}
-      />
+      {isImportModalOpen && (
+        <Suspense fallback={null}>
+          <AnkiImportModal
+            isOpen={isImportModalOpen}
+            decks={decks}
+            onClose={() => setIsImportModalOpen(false)}
+            onImportComplete={handleImportComplete}
+          />
+        </Suspense>
+      )}
 
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        initialMode={authModalMode}
-        onClose={() => setIsAuthModalOpen(false)}
-        onSuccess={handleAuthSuccess}
-      />
+      {isAccountModalOpen && (
+        <Suspense fallback={null}>
+          <AccountModal
+            isOpen={isAccountModalOpen}
+            currentAccount={account}
+            onClose={() => setIsAccountModalOpen(false)}
+            onAccountChange={(acc) => {
+              setAccount(acc);
+              reloadData();
+            }}
+            onResetData={() => {
+              localStorage.clear();
+              window.location.reload();
+            }}
+            onOpenAuth={(mode) => {
+              setIsAccountModalOpen(false);
+              setAuthModalMode(mode);
+              setIsAuthModalOpen(true);
+            }}
+            onLogout={handleLogout}
+            onOpenInstall={isAndroidApp() ? undefined : () => setIsInstallModalOpen(true)}
+          />
+        </Suspense>
+      )}
 
-      <AiDeckModal
-        isOpen={isAiDeckModalOpen}
-        decks={decks}
-        initialDeckId={aiDeckTargetDeck?.id || null}
-        onClose={() => {
-          setIsAiDeckModalOpen(false);
-          setAiDeckTargetDeck(null);
-        }}
-        onDeckCreated={handleAiDeckCreated}
-        onNeedSignIn={() => {
-          setIsAiDeckModalOpen(false);
-          setAuthModalMode('signup');
-          setIsAuthModalOpen(true);
-        }}
-      />
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            initialMode={authModalMode}
+            onClose={() => setIsAuthModalOpen(false)}
+            onSuccess={handleAuthSuccess}
+          />
+        </Suspense>
+      )}
 
-      <PwaInstallModal
-        isOpen={isInstallModalOpen}
-        onClose={() => setIsInstallModalOpen(false)}
-        installPrompt={installPrompt}
-        onInstallSuccess={() => setIsStandalone(true)}
-      />
+      {isAiDeckModalOpen && (
+        <Suspense fallback={null}>
+          <AiDeckModal
+            isOpen={isAiDeckModalOpen}
+            decks={decks}
+            initialDeckId={aiDeckTargetDeck?.id || null}
+            onClose={() => {
+              setIsAiDeckModalOpen(false);
+              setAiDeckTargetDeck(null);
+            }}
+            onDeckCreated={handleAiDeckCreated}
+            onNeedSignIn={() => {
+              setIsAiDeckModalOpen(false);
+              setAuthModalMode('signup');
+              setIsAuthModalOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {isInstallModalOpen && (
+        <Suspense fallback={null}>
+          <PwaInstallModal
+            isOpen={isInstallModalOpen}
+            onClose={() => setIsInstallModalOpen(false)}
+            installPrompt={installPrompt}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

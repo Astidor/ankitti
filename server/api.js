@@ -9,28 +9,34 @@ const router = express.Router();
 const db = getDatabase();
 seedDatabase(db);
 
-// Middleware to extract authenticated user from Bearer token
+// Safe JSON parse helper
+function safeJsonParse(raw, fallback) {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+// Middleware to extract authenticated user from Bearer token (single JOIN query)
 function authMiddleware(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Authentication required' });
   }
 
-  const token = authHeader.split(' ')[1];
-  const session = db.prepare('SELECT * FROM sessions WHERE token = ? AND expires_at > ?').get(token, Date.now());
-
-  if (!session) {
-    return res.status(401).json({ error: 'Session expired or invalid' });
-  }
-
+  const token = authHeader.slice(7).trim();
   const user = db.prepare(`
-    SELECT id, email, name, role, avatar, target_exam, exam_date, 
-           sound_enabled, streak_days, daily_goal, created_at 
-    FROM users WHERE id = ?
-  `).get(session.user_id);
+    SELECT u.id, u.email, u.name, u.role, u.avatar, u.target_exam, u.exam_date,
+           u.sound_enabled, u.streak_days, u.daily_goal, u.created_at
+    FROM sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.token = ? AND s.expires_at > ?
+  `).get(token, Date.now());
 
   if (!user) {
-    return res.status(401).json({ error: 'User not found' });
+    return res.status(401).json({ error: 'Session expired or invalid' });
   }
 
   req.user = {
@@ -45,12 +51,17 @@ function authMiddleware(req, res, next) {
   next();
 }
 
-// Simple in-memory rate limiter for auth & AI endpoints
+// Simple in-memory rate limiter for auth & AI endpoints (bounded map)
 const rateLimitMap = new Map();
 function rateLimit(limit = 15, windowMs = 60000) {
   return (req, res, next) => {
     const ip = req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
     const now = Date.now();
+    if (rateLimitMap.size > 1000) {
+      for (const [k, v] of rateLimitMap) {
+        if (now > v.resetTime) rateLimitMap.delete(k);
+      }
+    }
     const entry = rateLimitMap.get(ip);
     if (!entry || now > entry.resetTime) {
       rateLimitMap.set(ip, { count: 1, resetTime: now + windowMs });
@@ -173,6 +184,7 @@ router.post('/auth/login', rateLimit(20, 60000), (req, res) => {
     const now = Date.now();
     const expiresAt = now + 30 * 86400000;
 
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?').run(row.id, now);
     db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(
       token,
       row.id,
@@ -297,7 +309,7 @@ router.get('/decks', authMiddleware, (req, res) => {
       description: r.description || '',
       icon: r.icon || '🎀',
       color: r.color || '#ff4d88',
-      settings: r.settings_json ? JSON.parse(r.settings_json) : {},
+      settings: safeJsonParse(r.settings_json, {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at
     }));
@@ -345,6 +357,61 @@ router.post('/decks', authMiddleware, (req, res) => {
   } catch (err) {
     console.error('Create deck error:', err);
     res.status(500).json({ error: 'Failed to create deck' });
+  }
+});
+
+// Merge Decks (wrapped in a transaction)
+router.post('/decks/merge', authMiddleware, (req, res) => {
+  try {
+    const { sourceDeckId, targetDeckId, deleteSourceDeck = true, tagMergedCards = true } = req.body || {};
+    if (!sourceDeckId || !targetDeckId) {
+      return res.status(400).json({ error: 'sourceDeckId and targetDeckId are required' });
+    }
+    if (sourceDeckId === targetDeckId) {
+      return res.status(400).json({ error: 'Cannot merge a deck into itself' });
+    }
+
+    const sourceDeck = db.prepare('SELECT * FROM decks WHERE id = ? AND user_id = ?').get(sourceDeckId, req.user.id);
+    const targetDeck = db.prepare('SELECT * FROM decks WHERE id = ? AND user_id = ?').get(targetDeckId, req.user.id);
+    if (!sourceDeck || !targetDeck) {
+      return res.status(404).json({ error: 'Source or target deck not found' });
+    }
+
+    const now = Date.now();
+    let count = 0;
+    db.exec('BEGIN');
+    try {
+      if (tagMergedCards) {
+        const cleanName = String(sourceDeck.name).replace(/[^a-zA-Z0-9_\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff-]/g, '').slice(0, 24);
+        const tagName = cleanName ? `from-${cleanName}` : 'merged-deck';
+        const rows = db.prepare('SELECT id, tags_json FROM cards WHERE deck_id = ? AND user_id = ?').all(sourceDeckId, req.user.id);
+        count = rows.length;
+        const updateCardStmt = db.prepare('UPDATE cards SET deck_id = ?, tags_json = ? WHERE id = ? AND user_id = ?');
+        for (const c of rows) {
+          const tags = safeJsonParse(c.tags_json, []);
+          if (!tags.includes(tagName)) tags.push(tagName);
+          updateCardStmt.run(targetDeckId, JSON.stringify(tags), c.id, req.user.id);
+        }
+      } else {
+        const countRow = db.prepare('SELECT COUNT(*) as cnt FROM cards WHERE deck_id = ? AND user_id = ?').get(sourceDeckId, req.user.id);
+        count = Number(countRow?.cnt || 0);
+        db.prepare('UPDATE cards SET deck_id = ? WHERE deck_id = ? AND user_id = ?').run(targetDeckId, sourceDeckId, req.user.id);
+      }
+      db.prepare('UPDATE decks SET updated_at = ? WHERE id = ? AND user_id = ?').run(now, targetDeckId, req.user.id);
+      if (deleteSourceDeck) {
+        db.prepare('DELETE FROM decks WHERE id = ? AND user_id = ?').run(sourceDeckId, req.user.id);
+        db.prepare('DELETE FROM drafts WHERE deck_id = ? AND user_id = ?').run(sourceDeckId, req.user.id);
+      }
+      db.exec('COMMIT');
+    } catch (innerErr) {
+      db.exec('ROLLBACK');
+      throw innerErr;
+    }
+
+    res.json({ success: true, mergedCardCount: count, message: `Successfully merged ${count} cards into ${targetDeck.name}!` });
+  } catch (err) {
+    console.error('Merge decks error:', err);
+    res.status(500).json({ error: 'Failed to merge decks' });
   }
 });
 
@@ -427,7 +494,7 @@ router.get('/cards', authMiddleware, (req, res) => {
       back: r.back,
       frontImage: r.front_image || null,
       backImage: r.back_image || null,
-      tags: r.tags_json ? JSON.parse(r.tags_json) : [],
+      tags: safeJsonParse(r.tags_json, []),
       due: r.due,
       interval: r.interval,
       easeFactor: r.ease_factor,
@@ -435,7 +502,7 @@ router.get('/cards', authMiddleware, (req, res) => {
       lapses: r.lapses,
       state: r.state,
       stepIndex: r.step_index,
-      medicalMeta: r.medical_meta_json ? JSON.parse(r.medical_meta_json) : {},
+      medicalMeta: safeJsonParse(r.medical_meta_json, {}),
       flagged: Boolean(r.flagged)
     }));
 
@@ -515,6 +582,89 @@ router.post('/cards', authMiddleware, (req, res) => {
   } catch (err) {
     console.error('Create card error:', err);
     res.status(500).json({ error: 'Failed to create card' });
+  }
+});
+
+// Batch upsert cards in a single transaction
+router.post('/cards/batch', authMiddleware, (req, res) => {
+  try {
+    const cardsToInsert = Array.isArray(req.body?.cards) ? req.body.cards : [];
+    if (cardsToInsert.length === 0) {
+      return res.json({ success: true, count: 0 });
+    }
+
+    const now = Date.now();
+    const upsertStmt = db.prepare(`
+      INSERT INTO cards (
+        id, user_id, deck_id, type, front, back, front_image, back_image, tags_json,
+        due, interval, ease_factor, repetitions, lapses, state, step_index,
+        medical_meta_json, flagged, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        deck_id = excluded.deck_id,
+        type = excluded.type,
+        front = excluded.front,
+        back = excluded.back,
+        front_image = excluded.front_image,
+        back_image = excluded.back_image,
+        tags_json = excluded.tags_json,
+        due = excluded.due,
+        interval = excluded.interval,
+        ease_factor = excluded.ease_factor,
+        repetitions = excluded.repetitions,
+        lapses = excluded.lapses,
+        state = excluded.state,
+        step_index = excluded.step_index,
+        medical_meta_json = excluded.medical_meta_json,
+        flagged = excluded.flagged
+      WHERE cards.user_id = excluded.user_id
+    `);
+    const updateDeckStmt = db.prepare('UPDATE decks SET updated_at = ? WHERE id = ? AND user_id = ?');
+
+    let count = 0;
+    const touchedDecks = new Set();
+    db.exec('BEGIN');
+    try {
+      for (const card of cardsToInsert) {
+        if (!card.deckId || (!card.front && !card.frontImage && !card.back && !card.backImage)) continue;
+        const cardId = card.id || `c_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+        touchedDecks.add(card.deckId);
+        upsertStmt.run(
+          cardId,
+          req.user.id,
+          card.deckId,
+          card.type || 'basic',
+          card.front || '',
+          card.back || '',
+          card.frontImage || null,
+          card.backImage || null,
+          JSON.stringify(card.tags || []),
+          card.due !== undefined ? card.due : now,
+          card.interval || 0,
+          card.easeFactor || 2.5,
+          card.repetitions || 0,
+          card.lapses || 0,
+          card.state || 'new',
+          card.stepIndex || 0,
+          JSON.stringify(card.medicalMeta || {}),
+          card.flagged ? 1 : 0,
+          card.createdAt || now
+        );
+        count++;
+      }
+      for (const deckId of touchedDecks) {
+        updateDeckStmt.run(now, deckId, req.user.id);
+      }
+      db.exec('COMMIT');
+    } catch (innerErr) {
+      db.exec('ROLLBACK');
+      throw innerErr;
+    }
+
+    res.status(201).json({ success: true, count });
+  } catch (err) {
+    console.error('Batch create cards error:', err);
+    res.status(500).json({ error: 'Failed to batch save cards' });
   }
 });
 
