@@ -31,7 +31,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] Cloze deletion cards: when to use them and when not to → /blog/cloze-deletion-cards-when-to-use-them-and-when-not-to/ (2026-11-30)
 - [x] How to make flashcards from lecture notes → /blog/how-to-make-flashcards-from-lecture-notes/ (2026-12-01)
 - [x] Pictures on flashcards: when an image beats words → /blog/pictures-on-flashcards-when-an-image-beats-words/ (2026-12-04)
-- [ ] Should you make your own flashcards or use shared decks? — premade anki decks vs own cards, shared decks
+- [x] Should you make your own flashcards or use shared decks? → /blog/should-you-make-your-own-flashcards-or-use-shared-decks/ (2026-12-05)
 - [ ] How to turn a textbook chapter into a small deck — textbook to flashcards, study a chapter with flashcards
 - [ ] Mnemonics that work on flashcards — mnemonics flashcards, memory tricks for studying
 - [ ] Two-sided cards: when to study both directions — reverse flashcards, both directions anki
