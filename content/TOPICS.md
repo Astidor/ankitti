@@ -32,7 +32,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] How to make flashcards from lecture notes → /blog/how-to-make-flashcards-from-lecture-notes/ (2026-12-01)
 - [x] Pictures on flashcards: when an image beats words → /blog/pictures-on-flashcards-when-an-image-beats-words/ (2026-12-04)
 - [x] Should you make your own flashcards or use shared decks? → /blog/should-you-make-your-own-flashcards-or-use-shared-decks/ (2026-12-05)
-- [ ] How to turn a textbook chapter into a small deck — textbook to flashcards, study a chapter with flashcards
+- [x] How to turn a textbook chapter into a small deck → /blog/how-to-turn-a-textbook-chapter-into-a-small-deck/ (2026-12-06)
 - [ ] Mnemonics that work on flashcards — mnemonics flashcards, memory tricks for studying
 - [ ] Two-sided cards: when to study both directions — reverse flashcards, both directions anki
 - [ ] How to fix a deck full of bad cards — clean up anki deck, rewrite flashcards
