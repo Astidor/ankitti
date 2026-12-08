@@ -34,7 +34,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] Should you make your own flashcards or use shared decks? → /blog/should-you-make-your-own-flashcards-or-use-shared-decks/ (2026-12-05)
 - [x] How to turn a textbook chapter into a small deck → /blog/how-to-turn-a-textbook-chapter-into-a-small-deck/ (2026-12-06)
 - [x] Mnemonics that work on flashcards → /blog/mnemonics-that-work-on-flashcards/ (2026-12-07)
-- [ ] Two-sided cards: when to study both directions — reverse flashcards, both directions anki
+- [x] Two-sided cards: when to study both directions → /blog/two-sided-cards-when-to-study-both-directions/ (2026-12-08)
 - [ ] How to fix a deck full of bad cards — clean up anki deck, rewrite flashcards
 - [ ] Using AI to draft flashcards without getting lazy — ai flashcards, ai generated anki cards
 
