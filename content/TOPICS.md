@@ -35,7 +35,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] How to turn a textbook chapter into a small deck → /blog/how-to-turn-a-textbook-chapter-into-a-small-deck/ (2026-12-06)
 - [x] Mnemonics that work on flashcards → /blog/mnemonics-that-work-on-flashcards/ (2026-12-07)
 - [x] Two-sided cards: when to study both directions → /blog/two-sided-cards-when-to-study-both-directions/ (2026-12-08)
-- [ ] How to fix a deck full of bad cards — clean up anki deck, rewrite flashcards
+- [x] How to fix a deck full of bad cards → /blog/how-to-fix-a-deck-full-of-bad-cards/ (2026-12-09)
 - [ ] Using AI to draft flashcards without getting lazy — ai flashcards, ai generated anki cards
 
 ## Languages
