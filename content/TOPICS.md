@@ -36,7 +36,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] Mnemonics that work on flashcards → /blog/mnemonics-that-work-on-flashcards/ (2026-12-07)
 - [x] Two-sided cards: when to study both directions → /blog/two-sided-cards-when-to-study-both-directions/ (2026-12-08)
 - [x] How to fix a deck full of bad cards → /blog/how-to-fix-a-deck-full-of-bad-cards/ (2026-12-09)
-- [ ] Using AI to draft flashcards without getting lazy — ai flashcards, ai generated anki cards
+- [x] Using AI to draft flashcards without getting lazy → /blog/using-ai-to-draft-flashcards-without-getting-lazy/ (2026-12-10)
 
 ## Languages
 
