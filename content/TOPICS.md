@@ -40,7 +40,7 @@ Format: `- [ ] Working title — search phrases`
 
 ## Languages
 
-- [ ] How to learn Japanese vocabulary with flashcards — japanese vocabulary flashcards, learn japanese words
+- [x] How to learn Japanese vocabulary with flashcards → /blog/how-to-learn-japanese-vocabulary-with-flashcards/ (2026-12-11)
 - [ ] Studying for JLPT N5 with spaced repetition — jlpt n5 flashcards, jlpt n5 study plan
 - [ ] Learning kanji with flashcards: a practical approach — kanji flashcards, how to learn kanji
 - [ ] Hiragana and katakana in a week with flashcards — learn hiragana fast, katakana flashcards
