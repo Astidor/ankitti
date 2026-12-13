@@ -42,7 +42,7 @@ Format: `- [ ] Working title — search phrases`
 
 - [x] How to learn Japanese vocabulary with flashcards → /blog/how-to-learn-japanese-vocabulary-with-flashcards/ (2026-12-11)
 - [x] Studying for JLPT N5 with spaced repetition → /blog/studying-for-jlpt-n5-with-spaced-repetition/ (2026-12-12)
-- [ ] Learning kanji with flashcards: a practical approach — kanji flashcards, how to learn kanji
+- [x] Learning kanji with flashcards: a practical approach → /blog/learning-kanji-with-flashcards-a-practical-approach/ (2026-12-13)
 - [ ] Hiragana and katakana in a week with flashcards — learn hiragana fast, katakana flashcards
 - [ ] How to learn Spanish vocabulary that actually sticks — spanish vocabulary flashcards, learn spanish words
 - [ ] Sentence cards vs word cards for language learning — sentence mining, vocabulary flashcards vs sentences
