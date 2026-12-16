@@ -45,7 +45,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] Learning kanji with flashcards: a practical approach → /blog/learning-kanji-with-flashcards-a-practical-approach/ (2026-12-13)
 - [x] Hiragana and katakana in a week with flashcards → /blog/hiragana-and-katakana-with-flashcards-a-one-week-plan/ (2026-12-14)
 - [x] How to learn Spanish vocabulary that actually sticks → /blog/how-to-learn-spanish-vocabulary-that-actually-sticks/ (2026-12-15)
-- [ ] Sentence cards vs word cards for language learning — sentence mining, vocabulary flashcards vs sentences
+- [x] Sentence cards vs word cards for language learning → /blog/sentence-cards-vs-word-cards-for-language-learning/ (2026-12-16)
 - [ ] How many words do you need to understand a language? — vocabulary size for fluency, how many words to learn
 - [ ] Learning verb conjugations with flashcards — verb conjugation flashcards, spanish conjugation practice
 - [ ] Studying French vocabulary with spaced repetition — french vocabulary flashcards, learn french words
