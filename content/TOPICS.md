@@ -47,7 +47,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] How to learn Spanish vocabulary that actually sticks → /blog/how-to-learn-spanish-vocabulary-that-actually-sticks/ (2026-12-15)
 - [x] Sentence cards vs word cards for language learning → /blog/sentence-cards-vs-word-cards-for-language-learning/ (2026-12-16)
 - [x] How many words do you need to understand a language? → /blog/how-many-words-do-you-need-to-understand-a-language/ (2026-12-17)
-- [ ] Learning verb conjugations with flashcards — verb conjugation flashcards, spanish conjugation practice
+- [x] Learning verb conjugations with flashcards → /blog/learning-verb-conjugations-with-flashcards/ (2026-12-18)
 - [ ] Studying French vocabulary with spaced repetition — french vocabulary flashcards, learn french words
 - [ ] Should language cards include audio? — audio flashcards, pronunciation flashcards
 - [ ] Learning Korean Hangul and first words with flashcards — learn hangul, korean vocabulary flashcards
