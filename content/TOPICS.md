@@ -48,7 +48,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] Sentence cards vs word cards for language learning → /blog/sentence-cards-vs-word-cards-for-language-learning/ (2026-12-16)
 - [x] How many words do you need to understand a language? → /blog/how-many-words-do-you-need-to-understand-a-language/ (2026-12-17)
 - [x] Learning verb conjugations with flashcards → /blog/learning-verb-conjugations-with-flashcards/ (2026-12-18)
-- [ ] Studying French vocabulary with spaced repetition — french vocabulary flashcards, learn french words
+- [x] Studying French vocabulary with spaced repetition → /blog/studying-french-vocabulary-with-spaced-repetition/ (2026-12-19)
 - [ ] Should language cards include audio? — audio flashcards, pronunciation flashcards
 - [ ] Learning Korean Hangul and first words with flashcards — learn hangul, korean vocabulary flashcards
 - [ ] Studying Mandarin characters and tones with flashcards — chinese characters flashcards, hsk flashcards
