@@ -51,7 +51,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] Studying French vocabulary with spaced repetition → /blog/studying-french-vocabulary-with-spaced-repetition/ (2026-12-19)
 - [x] Should language cards include audio? → /blog/should-language-cards-include-audio/ (2026-12-20)
 - [x] Learning Korean Hangul and first words with flashcards → /blog/learning-korean-hangul-and-first-words-with-flashcards/ (2026-12-21)
-- [ ] Studying Mandarin characters and tones with flashcards — chinese characters flashcards, hsk flashcards
+- [x] Studying Mandarin characters and tones with flashcards → /blog/studying-mandarin-characters-and-tones-with-flashcards/ (2026-12-22)
 
 ## Exams and school
 
