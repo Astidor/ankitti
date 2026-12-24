@@ -56,7 +56,7 @@ Format: `- [ ] Working title — search phrases`
 ## Exams and school
 
 - [x] A flashcard study plan for the month before an exam → /blog/flashcard-study-plan-month-before-exam/ (2026-12-23)
-- [ ] Using flashcards for medical school — medical school flashcards, anki for med students
+- [x] Using flashcards for medical school → /blog/how-to-use-flashcards-for-medical-school/ (2026-12-24)
 - [ ] Flashcards for pharmacology: drug names, classes and side effects — pharmacology flashcards, drug cards
 - [ ] Anatomy flashcards that don't overwhelm you — anatomy flashcards, learn anatomy with anki
 - [ ] Studying for the bar exam with spaced repetition — bar exam flashcards, law school anki
