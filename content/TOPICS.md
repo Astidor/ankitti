@@ -58,7 +58,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] A flashcard study plan for the month before an exam → /blog/flashcard-study-plan-month-before-exam/ (2026-12-23)
 - [x] Using flashcards for medical school → /blog/how-to-use-flashcards-for-medical-school/ (2026-12-24)
 - [x] Flashcards for pharmacology: drug names, classes and side effects → /blog/pharmacology-flashcards-drug-names-classes-side-effects/ (2026-12-25)
-- [ ] Anatomy flashcards that don't overwhelm you — anatomy flashcards, learn anatomy with anki
+- [x] Anatomy flashcards that don't overwhelm you → /blog/anatomy-flashcards-that-dont-overwhelm-you/ (2026-12-26)
 - [ ] Studying for the bar exam with spaced repetition — bar exam flashcards, law school anki
 - [ ] Flashcards for high school biology — biology flashcards, gcse biology revision
 - [ ] How to revise for GCSEs and A-levels with flashcards — gcse revision flashcards, a level flashcards
