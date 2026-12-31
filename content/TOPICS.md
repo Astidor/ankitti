@@ -63,7 +63,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] Flashcards for high school biology → /blog/flashcards-for-high-school-biology/ (2026-12-28)
 - [x] How to revise for GCSEs and A-levels with flashcards → /blog/how-to-revise-for-gcses-and-a-levels-with-flashcards/ (2026-12-29)
 - [x] Flashcards for history dates and events → /blog/history-flashcards-how-to-remember-dates-and-events/ (2026-12-30)
-- [ ] Studying for the SAT vocabulary section with flashcards — sat vocabulary flashcards
+- [x] Studying for the SAT vocabulary section with flashcards → /blog/sat-vocabulary-flashcards-how-to-study-words-in-context/ (2026-12-31)
 - [ ] Learning formulas for maths and physics with flashcards — math formula flashcards, physics flashcards
 - [ ] How to use flashcards for a certification exam — certification exam study, aws certification flashcards
 
