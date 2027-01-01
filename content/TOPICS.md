@@ -64,7 +64,7 @@ Format: `- [ ] Working title — search phrases`
 - [x] How to revise for GCSEs and A-levels with flashcards → /blog/how-to-revise-for-gcses-and-a-levels-with-flashcards/ (2026-12-29)
 - [x] Flashcards for history dates and events → /blog/history-flashcards-how-to-remember-dates-and-events/ (2026-12-30)
 - [x] Studying for the SAT vocabulary section with flashcards → /blog/sat-vocabulary-flashcards-how-to-study-words-in-context/ (2026-12-31)
-- [ ] Learning formulas for maths and physics with flashcards — math formula flashcards, physics flashcards
+- [x] Learning formulas for maths and physics with flashcards → /blog/learning-maths-and-physics-formulas-with-flashcards/ (2027-01-01)
 - [ ] How to use flashcards for a certification exam — certification exam study, aws certification flashcards
 
 ## Coding and work
