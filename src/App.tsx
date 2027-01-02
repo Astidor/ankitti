@@ -13,6 +13,7 @@ import {
   FileEdit,
   WifiOff,
   CheckCircle2,
+  MessageCircleHeart,
 } from 'lucide-react';
 import { Deck, Card, UserAccount, ReviewLog, DeckStats } from './types/anki';
 import { storage } from './services/storage';
@@ -43,7 +44,7 @@ const AiDeckModal = lazy(() => import('./components/ai/AiDeckModal').then((m) =>
 const CardBrowser = lazy(() => import('./components/browser/CardBrowser').then((m) => ({ default: m.CardBrowser })));
 const PomodoroWidget = lazy(() => import('./components/common/PomodoroWidget').then((m) => ({ default: m.PomodoroWidget })));
 const PwaInstallModal = lazy(() => import('./components/common/PwaInstallModal').then((m) => ({ default: m.PwaInstallModal })));
-const FeedbackButton = lazy(() => import('./components/feedback/FeedbackButton').then((m) => ({ default: m.FeedbackButton })));
+const FeedbackDialog = lazy(() => import('./components/feedback/FeedbackButton').then((m) => ({ default: m.FeedbackDialog })));
 
 const EMPTY_STATS: DeckStats = { total: 0, newCount: 0, learnCount: 0, dueCount: 0, matureCount: 0, youngCount: 0 };
 
@@ -115,6 +116,14 @@ export function App() {
   const [showOnlineToast, setShowOnlineToast] = useState<boolean>(false);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState<boolean>(false);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(false);
+  const [feedbackPage, setFeedbackPage] = useState<string>('decks');
+
+  const openFeedback = useCallback((pageName: string) => {
+    sounds.playClick();
+    setFeedbackPage(pageName);
+    setIsFeedbackOpen(true);
+  }, []);
 
   const { theme } = useTheme();
   const themeButton = (size: number) => (
@@ -202,6 +211,15 @@ export function App() {
           if (remoteDecks) setDecks(remoteDecks);
           if (remoteCards) setCards(remoteCards);
           if (remoteReviews && remoteReviews.length > 0) setReviewLogs(remoteReviews);
+        } else if (!api.getToken()) {
+          // Server rejected an expired/invalid token: clear stale signed-in UI state
+          setAccount((prev) => {
+            if (!prev.email) return prev;
+            const cleared = { ...prev };
+            delete cleared.email;
+            storage.saveAccount(cleared);
+            return cleared;
+          });
         }
       } catch (err) {
         console.warn('Session init error:', err);
@@ -622,6 +640,7 @@ export function App() {
           }}
           onLogout={handleLogout}
           onOpenInstall={() => setIsInstallModalOpen(true)}
+          onOpenFeedback={() => openFeedback('landing')}
         />
 
         {!isOnline && (
@@ -684,6 +703,17 @@ export function App() {
               isOpen={isInstallModalOpen}
               onClose={() => setIsInstallModalOpen(false)}
               installPrompt={installPrompt}
+            />
+          </Suspense>
+        )}
+
+        {isFeedbackOpen && (
+          <Suspense fallback={null}>
+            <FeedbackDialog
+              isOpen={isFeedbackOpen}
+              onClose={() => setIsFeedbackOpen(false)}
+              page={feedbackPage}
+              isSignedIn={Boolean(account.email)}
             />
           </Suspense>
         )}
@@ -850,6 +880,7 @@ export function App() {
                 onBack={() => setActiveStudyDeck(null)}
                 onUpdateCard={handleUpdateCardAfterReview}
                 onEditCard={handleEditCard}
+                onOpenFeedback={() => openFeedback('study-complete')}
               />
             ) : (
               <>
@@ -935,10 +966,27 @@ export function App() {
 
       <CreateSheet open={isCreateSheetOpen} onClose={() => setIsCreateSheetOpen(false)} actions={createActions} />
 
-      {/* Signed-in only (the endpoint needs an account), and kept out of the way while studying. */}
-      {account.email && !activeStudyDeck && (
+      {/* Available to everyone (signed-in and guests), hidden only while actively reviewing cards. */}
+      {!activeStudyDeck && (
+        <button
+          className="st-feedback-fab"
+          onClick={() => openFeedback(currentTab)}
+          aria-label="Send feedback"
+          title="Ideas or problems? Tell us"
+        >
+          <MessageCircleHeart size={19} strokeWidth={2.4} />
+          <span>Feedback</span>
+        </button>
+      )}
+
+      {isFeedbackOpen && (
         <Suspense fallback={null}>
-          <FeedbackButton page={currentTab} />
+          <FeedbackDialog
+            isOpen={isFeedbackOpen}
+            onClose={() => setIsFeedbackOpen(false)}
+            page={feedbackPage}
+            isSignedIn={Boolean(account.email)}
+          />
         </Suspense>
       )}
 
@@ -1013,6 +1061,7 @@ export function App() {
             }}
             onLogout={handleLogout}
             onOpenInstall={isAndroidApp() ? undefined : () => setIsInstallModalOpen(true)}
+            onOpenFeedback={() => openFeedback('settings')}
           />
         </Suspense>
       )}

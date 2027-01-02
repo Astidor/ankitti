@@ -114,11 +114,12 @@ class ApiService {
     this.setToken(null);
   }
 
-  /** Sends an idea, bug report or note to the Ankitti team. */
+  /** Sends an idea, bug report or note to the Ankitti team (works signed-in or as a guest). */
   public async sendFeedback(feedback: {
     type: 'idea' | 'bug' | 'other';
     message: string;
     contactOk: boolean;
+    replyEmail?: string;
     page?: string;
     app?: string;
   }): Promise<void> {

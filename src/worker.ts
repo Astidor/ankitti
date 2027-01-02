@@ -84,6 +84,9 @@ function jsonResponse(data: any, status = 200, headers: Record<string, string> =
 const FEEDBACK_TYPES = ['idea', 'bug', 'other'];
 const FEEDBACK_MAX_LENGTH = 2000;
 const FEEDBACK_PER_HOUR = 5;
+const GUEST_FEEDBACK_USER_ID = '__guest__';
+const GUEST_FEEDBACK_GLOBAL_PER_HOUR = 60;
+const guestFeedbackIpCounts = new Map<string, { count: number; resetAt: number }>();
 
 // ==========================================
 // D1 Schema Auto-Initialization
@@ -786,6 +789,94 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         }
       }
 
+      // --- 2b. FEEDBACK (available to signed-in users AND guests, so everyone can reach us) ---
+      if (url.pathname === '/api/feedback' && request.method === 'POST') {
+        const authedUser = await authenticateUser(request, env.DB);
+        const body: any = await request.json().catch(() => ({}));
+        const type = FEEDBACK_TYPES.includes(body.type) ? body.type : 'other';
+        let message = typeof body.message === 'string' ? body.message.trim() : '';
+        if (!message) {
+          return jsonResponse({ error: 'Please write a few words first.' }, 400);
+        }
+        if (message.length > FEEDBACK_MAX_LENGTH) {
+          return jsonResponse({ error: `Please keep it under ${FEEDBACK_MAX_LENGTH} characters.` }, 400);
+        }
+
+        const replyEmail = !authedUser && typeof body.replyEmail === 'string'
+          ? body.replyEmail.trim().slice(0, 120)
+          : '';
+        if (replyEmail) {
+          const suffix = `\n\n[Reply email: ${replyEmail}]`;
+          if (message.length + suffix.length <= FEEDBACK_MAX_LENGTH) {
+            message += suffix;
+          }
+        }
+
+        const now = Date.now();
+        if (authedUser) {
+          const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?')
+            .bind(authedUser.id, now - 3600000)
+            .first();
+          if ((recent?.n ?? 0) >= FEEDBACK_PER_HOUR) {
+            return jsonResponse({ error: 'Thanks, that’s plenty for now! Please try again in an hour.' }, 429);
+          }
+        } else {
+          const ip = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'guest';
+          if (guestFeedbackIpCounts.size > 1000) {
+            for (const [k, v] of guestFeedbackIpCounts) {
+              if (now > v.resetAt) guestFeedbackIpCounts.delete(k);
+            }
+          }
+          const entry = guestFeedbackIpCounts.get(ip);
+          if (entry && now <= entry.resetAt && entry.count >= FEEDBACK_PER_HOUR) {
+            return jsonResponse({ error: 'Thanks, that’s plenty for now! Please try again in an hour.' }, 429);
+          }
+          const recentGuests = await env.DB.prepare('SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?')
+            .bind(GUEST_FEEDBACK_USER_ID, now - 3600000)
+            .first();
+          if ((recentGuests?.n ?? 0) >= GUEST_FEEDBACK_GLOBAL_PER_HOUR) {
+            return jsonResponse({ error: 'Feedback is busy right now — please try again in a bit.' }, 429);
+          }
+          if (!entry || now > entry.resetAt) {
+            guestFeedbackIpCounts.set(ip, { count: 1, resetAt: now + 3600000 });
+          } else {
+            entry.count += 1;
+          }
+        }
+
+        const targetUserId = authedUser ? authedUser.id : GUEST_FEEDBACK_USER_ID;
+        const contactOk = body.contactOk || Boolean(replyEmail) ? 1 : 0;
+        const id = `fb_${now}_${bytesToHex(crypto.getRandomValues(new Uint8Array(4)))}`;
+        const insertFeedbackStmt = env.DB.prepare(`
+          INSERT INTO feedback (id, user_id, type, message, contact_ok, page, app, user_agent, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          id,
+          targetUserId,
+          type,
+          message,
+          contactOk,
+          typeof body.page === 'string' ? body.page.trim().slice(0, 100) : null,
+          typeof body.app === 'string' ? body.app.trim().slice(0, 40) : null,
+          (request.headers.get('User-Agent') || '').slice(0, 300) || null,
+          now
+        );
+
+        if (!authedUser) {
+          // Ensure sentinel guest user row exists so FOREIGN KEY (user_id) never fails on guest feedback
+          await env.DB.batch([
+            env.DB.prepare(
+              'INSERT OR IGNORE INTO users (id, email, password_hash, salt, name, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+            ).bind(GUEST_FEEDBACK_USER_ID, '__guest__@system.invalid', '', '', 'Guest', 0),
+            insertFeedbackStmt,
+          ]);
+        } else {
+          await insertFeedbackStmt.run();
+        }
+
+        return jsonResponse({ success: true, id }, 201);
+      }
+
       // Authenticate request for all subsequent user routes
       const user = await authenticateUser(request, env.DB);
       if (!user) {
@@ -1378,47 +1469,7 @@ Remember: return ONLY the JSON object, with no markdown code blocks and no comme
         return jsonResponse({ success: true });
       }
 
-      // --- 11. FEEDBACK (ideas, bugs and notes for the owner) ---
-      if (url.pathname === '/api/feedback' && request.method === 'POST') {
-        const body: any = await request.json().catch(() => ({}));
-        const type = FEEDBACK_TYPES.includes(body.type) ? body.type : 'other';
-        const message = typeof body.message === 'string' ? body.message.trim() : '';
-        if (!message) {
-          return jsonResponse({ error: 'Please write a few words first.' }, 400);
-        }
-        if (message.length > FEEDBACK_MAX_LENGTH) {
-          return jsonResponse({ error: `Please keep it under ${FEEDBACK_MAX_LENGTH} characters.` }, 400);
-        }
-
-        // Per-user limit, answered by idx_feedback_user_created (reads at most a handful of rows).
-        const now = Date.now();
-        const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?')
-          .bind(user.id, now - 3600000)
-          .first();
-        if ((recent?.n ?? 0) >= FEEDBACK_PER_HOUR) {
-          return jsonResponse({ error: 'Thanks, that’s plenty for now! Please try again in an hour.' }, 429);
-        }
-
-        const id = `fb_${now}_${bytesToHex(crypto.getRandomValues(new Uint8Array(4)))}`;
-        await env.DB.prepare(`
-          INSERT INTO feedback (id, user_id, type, message, contact_ok, page, app, user_agent, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).bind(
-          id,
-          user.id,
-          type,
-          message,
-          body.contactOk ? 1 : 0,
-          typeof body.page === 'string' ? body.page.trim().slice(0, 100) : null,
-          typeof body.app === 'string' ? body.app.trim().slice(0, 40) : null,
-          (request.headers.get('User-Agent') || '').slice(0, 300) || null,
-          now
-        ).run();
-
-        return jsonResponse({ success: true, id }, 201);
-      }
-
-      // --- 12. MEDIA UPLOAD (images/audio from imported decks) ---
+      // --- 11. MEDIA UPLOAD (images/audio from imported decks) ---
       if (url.pathname === '/api/media' && request.method === 'POST') {
         if (!env.MEDIA) return jsonResponse({ error: 'Media storage is not configured' }, 503);
         return uploadMedia(request, env, user.id);

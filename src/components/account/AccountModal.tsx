@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Download, LogOut, Moon, Smartphone, Star, Sun, Trash2, UserX, Volume2, VolumeX } from 'lucide-react';
+import { Check, Download, LogOut, MessageCircleHeart, Moon, Smartphone, Star, Sun, Trash2, UserX, Volume2, VolumeX } from 'lucide-react';
 import { setThemePreference, useTheme } from '../../services/themePreference';
 import { saveFile } from '../../services/nativeApp';
 import { isAndroidApp, reviewLink } from '../../services/reviewPrompt';
@@ -19,6 +19,7 @@ interface AccountModalProps {
   onOpenAuth?: (mode: 'login' | 'signup') => void;
   onLogout?: () => void;
   onOpenInstall?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 const GOAL_OPTIONS = [
@@ -44,6 +45,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   onOpenAuth,
   onLogout,
   onOpenInstall,
+  onOpenFeedback,
 }) => {
   const [name, setName] = useState(currentAccount.name);
   const [targetExam, setTargetExam] = useState(ownGoal(currentAccount.targetExam));
@@ -232,6 +234,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <span style={{ flex: 1 }}>
               <span className="st-option-title">Install on this device</span>
               <span className="st-option-sub">Open Ankitti like an app, even offline</span>
+            </span>
+          </button>
+        )}
+        {onOpenFeedback && (
+          <button type="button" className="st-option" onClick={() => { sounds.playClick(); onClose(); onOpenFeedback(); }}>
+            <MessageCircleHeart size={20} />
+            <span style={{ flex: 1 }}>
+              <span className="st-option-title">Send feedback or report a bug</span>
+              <span className="st-option-sub">Tell us what to fix, improve, or add next</span>
             </span>
           </button>
         )}

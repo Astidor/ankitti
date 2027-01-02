@@ -830,17 +830,14 @@ textarea.st-text { min-height: 96px; resize: vertical; line-height: 1.5; }
 .st-feedback-fab svg { color: var(--st-pink); }
 .st-feedback-fab:focus-visible { outline: 3px solid var(--st-pink); outline-offset: 2px; }
 @media (max-width: 860px) {
-  /* A round icon just above the bottom dock, clear of its buttons. */
+  /* Compact labelled pill just above the bottom dock, clear of its buttons. */
   .st-feedback-fab {
     right: 12px;
-    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
-    width: 44px;
-    height: 44px;
-    min-height: 0;
-    padding: 0;
-    justify-content: center;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    min-height: 36px;
+    padding: 0 13px 0 11px;
+    font-size: 0.875rem;
   }
-  .st-feedback-fab span { display: none; }
 }
 
 /* Review request on the session-complete screen */

@@ -16,6 +16,7 @@ interface LandingPageProps {
   onOpenAuth?: (mode: 'login' | 'signup') => void;
   onLogout?: () => void;
   onOpenInstall?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 const YEAR = new Date().getFullYear();
@@ -129,6 +130,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenAuth,
   onLogout,
   onOpenInstall,
+  onOpenFeedback,
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const [demoIndex, setDemoIndex] = useState(0);
@@ -634,6 +636,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </>
                 )}
                 {onOpenInstall && <li><button onClick={click(onOpenInstall)}>Install the app</button></li>}
+                {onOpenFeedback && <li><button onClick={click(onOpenFeedback)}>Send feedback</button></li>}
               </ul>
             </div>
             <div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ArrowLeft, Edit3, Info, RotateCcw, Star, Zap } from 'lucide-react';
+import { ArrowLeft, Edit3, Info, MessageCircleHeart, RotateCcw, Star, Zap } from 'lucide-react';
 import { Card, Deck } from '../../types/anki';
 import { answerCard, getIntervalPreviews } from '../../services/scheduler';
 import { sounds } from '../../services/audio';
@@ -25,6 +25,7 @@ interface StudySessionProps {
   onUpdateCard: (card: Card, rating: 1 | 2 | 3 | 4) => void;
   onEditCard: (card: Card) => void;
   onBack: () => void;
+  onOpenFeedback?: () => void;
 }
 
 const TIP_KEY = 'ankitti_rating_tip_seen';
@@ -46,6 +47,7 @@ export const StudySession: React.FC<StudySessionProps> = ({
   onUpdateCard,
   onEditCard,
   onBack,
+  onOpenFeedback,
 }) => {
   const [filterMode, setFilterMode] = useState<StudyFilterMode>(initialFilterMode || initialMode || 'due');
   const [queue, setQueue] = useState<Card[]>([]);
@@ -259,6 +261,11 @@ export const StudySession: React.FC<StudySessionProps> = ({
           {highYieldCount > 0 && highYieldCount < cards.length && (
             <button className="st-btn st-btn-secondary" onClick={() => restart('highYield')}>
               <Zap size={17} strokeWidth={2.75} /> Practise the {highYieldCount} high-yield cards
+            </button>
+          )}
+          {onOpenFeedback && (
+            <button className="st-ghost" onClick={() => { sounds.playClick(); onOpenFeedback(); }}>
+              <MessageCircleHeart size={16} /> Ideas or issues? Send feedback
             </button>
           )}
           {cards.length > 0 && <p className="st-hint">Practising again doesn’t change when cards are due.</p>}

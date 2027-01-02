@@ -854,21 +854,46 @@ router.delete('/drafts/:id', authMiddleware, (req, res) => {
 });
 
 // ==========================================
-// 5b. FEEDBACK (mirrors POST /api/feedback in src/worker.ts)
+// 5b. FEEDBACK (mirrors POST /api/feedback in src/worker.ts; works for both signed-in and guest users)
 // ==========================================
 
-router.post('/feedback', authMiddleware, (req, res) => {
+const GUEST_FEEDBACK_USER_ID = '__guest__';
+
+router.post('/feedback', rateLimit(10, 3600000), (req, res) => {
   try {
+    const authHeader = req.headers.authorization;
+    let authedUserId = null;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      const session = db.prepare('SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?').get(token, Date.now());
+      if (session) authedUserId = session.user_id;
+    }
+
     const body = req.body || {};
     const type = ['idea', 'bug', 'other'].includes(body.type) ? body.type : 'other';
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    let message = typeof body.message === 'string' ? body.message.trim() : '';
     if (!message) return res.status(400).json({ error: 'Please write a few words first.' });
     if (message.length > 2000) return res.status(400).json({ error: 'Please keep it under 2000 characters.' });
 
+    const replyEmail = !authedUserId && typeof body.replyEmail === 'string'
+      ? body.replyEmail.trim().slice(0, 120)
+      : '';
+    if (replyEmail) {
+      const suffix = `\n\n[Reply email: ${replyEmail}]`;
+      if (message.length + suffix.length <= 2000) message += suffix;
+    }
+
     const now = Date.now();
-    const recent = db.prepare('SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?').get(req.user.id, now - 3600000);
-    if ((recent?.n ?? 0) >= 5) {
-      return res.status(429).json({ error: 'Thanks, that’s plenty for now! Please try again in an hour.' });
+    const targetUserId = authedUserId || GUEST_FEEDBACK_USER_ID;
+    if (authedUserId) {
+      const recent = db.prepare('SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?').get(authedUserId, now - 3600000);
+      if ((recent?.n ?? 0) >= 5) {
+        return res.status(429).json({ error: 'Thanks, that’s plenty for now! Please try again in an hour.' });
+      }
+    } else {
+      db.prepare(
+        'INSERT OR IGNORE INTO users (id, email, password_hash, salt, name, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(GUEST_FEEDBACK_USER_ID, '__guest__@system.invalid', '', '', 'Guest', 0);
     }
 
     const id = `fb_${now}_${crypto.randomBytes(4).toString('hex')}`;
@@ -877,10 +902,10 @@ router.post('/feedback', authMiddleware, (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
-      req.user.id,
+      targetUserId,
       type,
       message,
-      body.contactOk ? 1 : 0,
+      body.contactOk || Boolean(replyEmail) ? 1 : 0,
       typeof body.page === 'string' ? body.page.trim().slice(0, 100) : null,
       typeof body.app === 'string' ? body.app.trim().slice(0, 40) : null,
       String(req.headers['user-agent'] || '').slice(0, 300) || null,

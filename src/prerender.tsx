@@ -48,6 +48,7 @@ export function landingMarkup(): string {
       onOpenAuth={noop}
       onLogout={noop}
       onOpenInstall={noop}
+      onOpenFeedback={noop}
     />
   );
 }
